@@ -1,7 +1,7 @@
 {
   "name": "magpie-modelscope-hub",
-  "version": "0.1.6",
-  "description": "魔搭 ModelScope 合一插件：国内站与国际站各自提供模型调用、魔粒用量卡和每日签到",
+  "version": "0.2.0",
+  "description": "魔搭 ModelScope（国内站）的 magpie 插件：模型调用、魔粒用量卡、每日签到",
   "type": "module",
   "main": "./index.mjs",
   "exports": {

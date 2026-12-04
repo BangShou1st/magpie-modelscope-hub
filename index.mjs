@@ -1,17 +1,12 @@
-// magpie-modelscope-hub —— 一个插件包，两块魔搭站点，各自「能调用 + 能签到」。
+// magpie-modelscope-hub —— 魔搭 ModelScope（国内站）的模型调用、魔粒用量卡、每日签到。
 //
-// 背景：上游是两个互不相干的插件 —— msmoli 只做魔粒签到（cn + ai 两站，但
-// 不提供模型），ms-ai 只做国际站的推理（顺带国际站签到）。用户的诉求是
-// 装一个插件就把两件事都办了。
-//
-// 为什么是「一个包、两个 provider」而不是「一个 provider 通吃两站」：
-// magpie host.js 的 info() 列出 provider 的模型时，只用 accountsOf(readAuth(),
-// id)[0] —— 也就是**第一个账号** —— 的身份去问一次 provider.models 钩子。
-// 一个 provider 里混装国内站和国际站的令牌，模型列表就只会反映第一个账号那
-// 个站，另一个站的账号一调用就是 401。分两个 provider 各有自己的模型目录、
-// 用量卡和签到，互不串味，而安装、卸载、升级仍然是一个插件。
+// 2026-12-04 起只注册国内站一个 provider。国际站（modelscope.ai）的推理网关
+// 要求账号先绑定阿里云，没绑的一律 403 "Please bind your Alibaba Cloud account
+// before use"，网页接口也常常 ECONNRESET，留一个装得上、调不动的 provider 只会
+// 让人以为插件坏了。代码是按 profile 写的，要恢复的话在 sites.mjs 加回 AI 常量、
+// 这里再导出一个实例即可。
 
-import { AI, CN } from "./src/sites.mjs"
+import { CN } from "./src/sites.mjs"
 import { apiBase } from "./src/sites.mjs"
 import { fallbackEntries, modelsFor } from "./src/models.mjs"
 import { checkinFor } from "./src/checkin.mjs"
@@ -99,13 +94,11 @@ function withSignIn(res, state) {
 }
 
 export const ModelScopeCnPlugin = makePlugin(CN)
-export const ModelScopeAiPlugin = makePlugin(AI)
 
 // magpie 会把入口模块里每个导出函数都当成一个插件实例调用，所以测试用的
 // 工具只能挂在这个对象上，不能单独导出成函数。
 export const _internal = {
   CN,
-  AI,
   makePlugin,
   resetLive,
   resetModelsCache,

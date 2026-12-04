@@ -8,23 +8,22 @@
 //   node scripts/sync-catalog.mjs          # 增量（7 天内测过的不重测）
 //   node scripts/sync-catalog.mjs --free   # 只拉免费属性，不花魔粒
 //   node scripts/sync-catalog.mjs --fresh  # 全部重测
-//   node scripts/sync-catalog.mjs --cn     # 只跑国内站
 //
 // 数据来源与代价：
 //   /v1/models                      列表              免费
 //   模型页 /api/v1/models/<id>       pipeline、模型卡  免费
 //   仓库 config.json                声明窗口          免费
 //   POST /chat/completions          能不能调、思考     1 次调用
+//   非法 reasoning_effort 的 400     档位枚举          免费（不计费）
 //   超限请求                         真实窗口          免费（被拒不扣魔粒）
-//   逐档 reasoning_effort            档位              每档 1 次
 //
-// 令牌从 magpie 的 plugin-auth.json 读（--auth 可以指别处）。没有令牌的站
+// 令牌从 magpie 的 plugin-auth.json 读（--auth 可以指别处）。没有令牌时
 // 只做免费那半，status 记 unknown —— 不假装测过。
 
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { AI, CN } from "../src/sites.mjs"
+import { CN } from "../src/sites.mjs"
 import { displayName } from "../src/catalog.mjs"
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -40,7 +39,6 @@ const valueOf = (f, fallback) => {
 const FREE_ONLY = has("--free")
 const FRESH = has("--fresh")
 const QUIET = has("--quiet")
-const ONLY = has("--cn") ? "cn" : has("--ai") ? "ai" : "both"
 const OUT = path.resolve(ROOT, valueOf("--out", "catalog.json"))
 const AUTH = path.resolve(valueOf("--auth", "D:/Magpie/data/plugin-auth.json"))
 const STALE_DAYS = Number(valueOf("--days", "7"))
@@ -53,10 +51,7 @@ const ONLY_IDS = (() => {
   return list.length ? new Set(list) : null
 })()
 
-const sites = [
-  { profile: CN, key: "modelscope-cn", label: "国内站" },
-  { profile: AI, key: "modelscope-ai", label: "国际站" },
-].filter((s) => ONLY === "both" || (ONLY === "cn" ? s.key === "modelscope-cn" : s.key === "modelscope-ai"))
+const sites = [{ profile: CN, key: "modelscope-cn", label: "国内站" }]
 
 const log = (...a) => { if (!QUIET) console.log(...a) }
 
