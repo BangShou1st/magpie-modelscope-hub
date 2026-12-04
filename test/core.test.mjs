@@ -152,29 +152,32 @@ test("modelEntry 是完整形态：能力、限额、发布日都在", () => {
   assert.equal(entry.cost.input, 0)
 })
 
-test("目录状态决定 magpie 的 status：只有确认调不动的才摘掉", () => {
+test("目录状态决定 magpie 的 status：只有模型本身没了才摘掉", () => {
   assert.equal(statusFromValue("ok"), "active")
   // 429 只是这一刻挤爆，不是没了
   assert.equal(statusFromValue("limited"), "active")
-  // 没测过（国际站没令牌）不假装是死的
+  // 没测过（没令牌）不假装是死的
   assert.equal(statusFromValue("unknown"), "active")
-  assert.equal(statusFromValue("denied"), "deprecated")
+  // 账号层：这把令牌被拒、或没绑阿里云。换账号就能用，不能从列表里摘掉。
+  assert.equal(statusFromValue("blocked"), "active")
+  assert.equal(statusFromValue("denied"), "active")
+  // 模型本身没了 / 上游没部署
   assert.equal(statusFromValue("gone"), "deprecated")
   assert.equal(statusFromValue("unsupported"), "deprecated")
   // 老目录里没有 status 字段
   assert.equal(statusFromValue(undefined), "active")
 })
 
-test("modelEntry 把实测调不动的模型标成 deprecated", () => {
+test("modelEntry 只把模型本身的消失标成 deprecated", () => {
   useCatalog({
     "dead/one": { status: "unsupported" },
-    "dead/two": { status: "denied" },
+    "dead/two": { status: "blocked" },
     "dead/three": { status: "gone" },
     "live/one": { status: "ok" },
     "busy/one": { status: "limited" },
   })
   assert.equal(modelEntry(CN, "dead/one").status, "deprecated")
-  assert.equal(modelEntry(CN, "dead/two").status, "deprecated")
+  assert.equal(modelEntry(CN, "dead/two").status, "active")
   assert.equal(modelEntry(CN, "dead/three").status, "deprecated")
   assert.equal(modelEntry(CN, "live/one").status, "active")
   assert.equal(modelEntry(CN, "busy/one").status, "active")

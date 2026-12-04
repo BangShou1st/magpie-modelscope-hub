@@ -223,9 +223,10 @@ function statusFromProbe(probe, modality) {
   if (probe.status === 200) return "ok"
   if (probe.status === 429) return "limited"
   if (probe.status === 404) return "gone"
-  // 401/403 先于文案判：ERNIE 的 401 写的是 "does not exist or you do not
-  // have access"，照字面读会当成下架，其实是这把令牌没被授权。
-  if (probe.status === 401 || probe.status === 403) return "denied"
+  // 账号层：这把令牌被拒、或者账号还没绑阿里云。换个账号/绑上就能用，
+  // 所以不能当成「模型死了」写进 deprecated。
+  if (probe.status === 401 || probe.status === 403) return "blocked"
+  if (/bind your alibaba cloud account/i.test(msg)) return "blocked"
   if (/has no provider supported|Unsupported model/i.test(msg)) return "unsupported"
   if (/does not exist/i.test(msg)) return "gone"
   return "error"
@@ -376,6 +377,13 @@ for (const { profile, key, label } of sites) {
     for (const id of Object.keys(models)) {
       if (!ids.includes(id)) models[id] = { ...models[id], status: "gone", checked: today }
     }
+  }
+
+  // 上次在黑名单里、这次实测能调的：以这次为准。黑名单是上一个账号的结论，
+  // 不能盖过刚测出来的 ok。
+  const site = next.sites[key]
+  if (Array.isArray(site.deprecated)) {
+    site.deprecated = site.deprecated.filter((id) => models[id]?.status !== "ok")
   }
 
   flush()

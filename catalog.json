@@ -89,7 +89,7 @@
           "name": "EA 29B A4B",
           "pipeline": [],
           "modality": "text",
-          "status": "denied",
+          "status": "blocked",
           "reasoning": false,
           "note": "{\"path\":\"/aipaas/lm/relay/rp0006/v1/chat/completions\",\"protocol\":\"HTTP\",\"code\":\"",
           "checked": "2026-12-04"
@@ -101,7 +101,7 @@
           ],
           "modality": "text",
           "ctx": 32768,
-          "status": "denied",
+          "status": "blocked",
           "reasoning": false,
           "note": "授权令牌无效",
           "checked": "2026-12-04"
@@ -225,7 +225,7 @@
           ],
           "modality": "vision",
           "ctx": 40960,
-          "status": "denied",
+          "status": "blocked",
           "reasoning": false,
           "note": "{\"traceId\":\"f6e88db78942\",\"msgCode\":\"A0211\",\"msg\":\"user token expired\",\"data\":nu",
           "checked": "2026-12-04"
@@ -237,7 +237,7 @@
           ],
           "modality": "text",
           "ctx": 131072,
-          "status": "denied",
+          "status": "blocked",
           "reasoning": false,
           "note": "The model does not exist or you do not have access to it.",
           "checked": "2026-12-04"
@@ -249,7 +249,7 @@
           ],
           "modality": "text",
           "ctx": 131072,
-          "status": "denied",
+          "status": "blocked",
           "reasoning": false,
           "note": "The model does not exist or you do not have access to it.",
           "checked": "2026-12-04"
@@ -261,7 +261,7 @@
           ],
           "modality": "text",
           "ctx": 131072,
-          "status": "denied",
+          "status": "blocked",
           "reasoning": false,
           "note": "The model does not exist or you do not have access to it.",
           "checked": "2026-12-04"
@@ -273,7 +273,7 @@
           ],
           "modality": "vision",
           "ctx": 131072,
-          "status": "denied",
+          "status": "blocked",
           "reasoning": false,
           "note": "The model does not exist or you do not have access to it.",
           "checked": "2026-12-04"
@@ -452,7 +452,7 @@
           ],
           "modality": "vision",
           "ctx": 65536,
-          "status": "denied",
+          "status": "blocked",
           "reasoning": false,
           "note": "{\"traceId\":\"ed86a641bf15\",\"msgCode\":\"A0211\",\"msg\":\"user token expired\",\"data\":nu",
           "checked": "2026-12-04"
@@ -464,7 +464,7 @@
           ],
           "modality": "vision",
           "ctx": 65536,
-          "status": "denied",
+          "status": "blocked",
           "reasoning": false,
           "note": "{\"traceId\":\"e44918249306\",\"msgCode\":\"A0211\",\"msg\":\"user token expired\",\"data\":nu",
           "checked": "2026-12-04"
@@ -599,7 +599,8 @@
           "rate": 2
         }
       },
-      "rateNote": "魔粒/次。实测口径：最小请求 + 当天账单 SPEND_CONFIRM 的 model_tier 变化（_probe/rate-sweep.mjs）。只写过测出来的。"
+      "rateNote": "魔粒/次。实测口径：最小请求 + 当天账单 SPEND_CONFIRM 的 model_tier 变化（_probe/rate-sweep.mjs）。只写过测出来的。",
+      "statusNote": "ok=实测可调；limited=429 挤爆；blocked=账号层（令牌无权限/未绑阿里云），换账号可恢复；gone=404；unsupported=上游没部署；unknown=没测过。"
     },
     "modelscope-ai": {
       "models": {
@@ -610,14 +611,20 @@
           ],
           "modality": "text",
           "ctx": 1048576,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "deepseek-ai/DeepSeek-V4-Pro-0813": {
           "name": "DeepSeek V4 Pro 0813",
           "pipeline": [],
           "modality": "text",
           "ctx": 1048576,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "deepseek-ai/DeepSeek-V4.1-Flash": {
           "name": "DeepSeek V4.1 Flash",
@@ -626,7 +633,10 @@
           ],
           "modality": "vision",
           "ctx": 1048576,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
           "name": "DeepSeek V4.1 Flash 1017",
@@ -635,13 +645,19 @@
           ],
           "modality": "vision",
           "ctx": 1048576,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "early-access/EA-29B-A4B": {
           "name": "EA 29B A4B",
           "pipeline": [],
           "modality": "text",
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "iic/Tongyi-DeepResearch-30B-A3B": {
           "name": "Tongyi DeepResearch 30B A3B",
@@ -650,13 +666,19 @@
           ],
           "modality": "text",
           "ctx": 131072,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Menlo/Jan-nano": {
           "name": "Jan nano",
           "pipeline": [],
           "modality": "text",
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "MiniMax/MiniMax-M3": {
           "name": "MiniMax M3",
@@ -665,7 +687,10 @@
           ],
           "modality": "vision",
           "ctx": 1048576,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "moonshotai/Kimi-K3.1-Pro": {
           "name": "Kimi K3.1 Pro",
@@ -674,7 +699,10 @@
           ],
           "modality": "vision",
           "ctx": 1048576,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "MusePublic/Qwen-Image-Edit": {
           "name": "Qwen Image Edit",
@@ -682,7 +710,9 @@
             "image-to-image"
           ],
           "modality": "image",
-          "status": "unknown"
+          "status": "unknown",
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "nex-agi/Nex-N2.5-mini": {
           "name": "Nex N2.5 mini",
@@ -691,7 +721,10 @@
           ],
           "modality": "text",
           "ctx": 262144,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "nex-agi/Nex-N2.5-Pro": {
           "name": "Nex N2.5 Pro",
@@ -700,7 +733,10 @@
           ],
           "modality": "text",
           "ctx": 262144,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "opencompass/CompassJudger-1-32B-Instruct": {
           "name": "CompassJudger 1 32B Instruct",
@@ -709,7 +745,10 @@
           ],
           "modality": "text",
           "ctx": 32768,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "OpenGVLab/InternVL3_5-241B-A28B": {
           "name": "InternVL3 5 241B A28B",
@@ -718,7 +757,10 @@
           ],
           "modality": "vision",
           "ctx": 40960,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "PaddlePaddle/ERNIE-4.5-0.3B-PT": {
           "name": "ERNIE 4.5 0.3B PT",
@@ -727,7 +769,10 @@
           ],
           "modality": "text",
           "ctx": 131072,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "PaddlePaddle/ERNIE-4.5-21B-A3B-PT": {
           "name": "ERNIE 4.5 21B A3B PT",
@@ -736,7 +781,10 @@
           ],
           "modality": "text",
           "ctx": 131072,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "PaddlePaddle/ERNIE-4.5-300B-A47B-PT": {
           "name": "ERNIE 4.5 300B A47B PT",
@@ -745,7 +793,10 @@
           ],
           "modality": "text",
           "ctx": 131072,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "PaddlePaddle/ERNIE-4.5-VL-28B-A3B-PT": {
           "name": "ERNIE 4.5 VL 28B A3B PT",
@@ -754,49 +805,73 @@
           ],
           "modality": "vision",
           "ctx": 131072,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen-Ambassador/Qwen3.7-Max": {
           "name": "Qwen3.7 Max",
           "pipeline": [],
           "modality": "text",
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen-Ambassador/Qwen3.7-Plus": {
           "name": "Qwen3.7 Plus",
           "pipeline": [],
           "modality": "text",
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen-Ambassador/Qwen3.8-27B": {
           "name": "Qwen3.8 27B",
           "pipeline": [],
           "modality": "text",
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen-Ambassador/Qwen3.8-Flash-Next": {
           "name": "Qwen3.8 Flash Next",
           "pipeline": [],
           "modality": "text",
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen-Ambassador/Qwen3.8-Max": {
           "name": "Qwen3.8 Max",
           "pipeline": [],
           "modality": "text",
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen-Ambassador/Qwen3.8-Omni-Flash": {
           "name": "Qwen3.8 Omni Flash",
           "pipeline": [],
           "modality": "text",
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen-Ambassador/Qwen4-Max": {
           "name": "Qwen4 Max",
           "pipeline": [],
           "modality": "text",
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen/Qwen-Image-Edit": {
           "name": "Qwen Image Edit",
@@ -804,7 +879,9 @@
             "image-to-image"
           ],
           "modality": "image",
-          "status": "unknown"
+          "status": "unknown",
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen/Qwen3.5-122B-A10B": {
           "name": "Qwen3.5 122B A10B",
@@ -813,7 +890,10 @@
           ],
           "modality": "vision",
           "ctx": 262144,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen/Qwen3.5-27B": {
           "name": "Qwen3.5 27B",
@@ -822,7 +902,10 @@
           ],
           "modality": "vision",
           "ctx": 262144,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen/Qwen3.5-35B-A3B": {
           "name": "Qwen3.5 35B A3B",
@@ -831,7 +914,10 @@
           ],
           "modality": "vision",
           "ctx": 262144,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen/Qwen3.5-397B-A17B": {
           "name": "Qwen3.5 397B A17B",
@@ -840,7 +926,10 @@
           ],
           "modality": "vision",
           "ctx": 262144,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen/Qwen3.8-27B": {
           "name": "Qwen3.8 27B",
@@ -849,7 +938,10 @@
           ],
           "modality": "vision",
           "ctx": 262144,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Qwen/Qwen4-35B-A3B": {
           "name": "Qwen4 35B A3B",
@@ -858,7 +950,10 @@
           ],
           "modality": "vision",
           "ctx": 1048576,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Shanghai_AI_Laboratory/Intern-S1": {
           "name": "Intern S1",
@@ -867,7 +962,10 @@
           ],
           "modality": "vision",
           "ctx": 65536,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "Shanghai_AI_Laboratory/Intern-S1-mini": {
           "name": "Intern S1 mini",
@@ -876,14 +974,20 @@
           ],
           "modality": "vision",
           "ctx": 65536,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "stepfun-ai/Step-3.5-Flash": {
           "name": "Step 3.5 Flash",
           "pipeline": [],
           "modality": "text",
           "ctx": 262144,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "stepfun-ai/Step-5-Preview": {
           "name": "Step 5 Preview",
@@ -892,7 +996,10 @@
           ],
           "modality": "vision",
           "ctx": 1048576,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "zai-org/GLM-4.7-Flash": {
           "name": "GLM 4.7 Flash",
@@ -901,7 +1008,10 @@
           ],
           "modality": "text",
           "ctx": 202752,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         },
         "zai-org/GLM-5.2": {
           "name": "GLM 5.2",
@@ -910,7 +1020,10 @@
           ],
           "modality": "text",
           "ctx": 1048576,
-          "status": "unknown"
+          "status": "blocked",
+          "reasoning": false,
+          "note": "Please bind your Alibaba Cloud account before use. You can bind it at: https://m",
+          "checked": "2026-12-04"
         }
       },
       "deprecated": [
@@ -928,7 +1041,8 @@
       "deprecatedPrefixes": [
         "Qwen-Ambassador/"
       ],
-      "note": "没有 modelscope.ai 令牌，这半只有免费属性（列表/pipeline/窗口），status 一律 unknown；deprecated 是 2026-11-02 上游逐个 test 的结论，有令牌重扫后由 sync 覆盖。"
+      "note": "没有 modelscope.ai 令牌，这半只有免费属性（列表/pipeline/窗口），status 一律 unknown；deprecated 是 2026-11-02 上游逐个 test 的结论，有令牌重扫后由 sync 覆盖。",
+      "statusNote": "ok=实测可调；limited=429 挤爆；blocked=账号层（令牌无权限/未绑阿里云），换账号可恢复；gone=404；unsupported=上游没部署；unknown=没测过。"
     }
   }
 }

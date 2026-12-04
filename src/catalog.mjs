@@ -70,13 +70,18 @@ export function displayName(id) {
   return tail.replace(/[-_]/g, " ").replace(/\s+/g, " ").trim()
 }
 
-// 目录里的状态到 magpie 的 status。只有确认调不动的才摘掉：
-//   denied / gone / unsupported  → deprecated（选择器和路由组里滤掉）
-//   limited（429 挤爆）          → active，它只是这一刻忙
-//   unknown（没测过，比如国际站没令牌）→ active，交给调用时自己报错
+// 目录里的状态到 magpie 的 status。只有「模型本身没了」才摘掉：
+//   gone（404）/ unsupported（上游没部署）→ deprecated，选择器和路由组里滤掉
+//   denied / blocked（401、403、「请先绑定阿里云账号」）→ active
+//   limited（429 挤爆）→ active
+//   unknown（没测过）→ active
+//
+// denied/blocked 是账号层的：同一把令牌调不动，换个账号、绑定阿里云之后就能用。
+// 标成 deprecated 会让模型在实时目录里也消失，用户换了账号反而看不到了 ——
+// 宁可让他点进去吃一个说得清的 401。兜底列表那边单独把这两类排掉，见 models.mjs。
 export function statusFromValue(value) {
   const s = String(value || "")
-  if (s === "denied" || s === "gone" || s === "unsupported") return "deprecated"
+  if (s === "gone" || s === "unsupported") return "deprecated"
   return "active"
 }
 
