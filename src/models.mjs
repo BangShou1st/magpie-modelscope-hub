@@ -111,7 +111,9 @@ export function fallbackEntries(profile) {
     Object.keys(siteModels(profile.id))
       .filter((id) => {
         const status = entryOf(profile.id, id)?.status
-        if (status === "denied" || status === "blocked") return false
+        // blocked：这个账号调不动（换账号能好）；error：上次探活没结论。
+        // 两类都不算「确认可调」，不进兜底。
+        if (status === "denied" || status === "blocked" || status === "error") return false
         return statusFromValue(status) === "active" && !isListedDead(profile.id, id)
       })
       .map((id) => [id, modelEntry(profile, id, undefined)]),

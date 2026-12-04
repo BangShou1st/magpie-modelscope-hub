@@ -1,16 +1,16 @@
-// 站点常量。接口路径：/api/v1/users/login/info（签到触发）、
+// 两个站点共用同一套接口：/api/v1/users/login/info（签到触发）、
 // /openapi/v1/magicubes/balance（余额）、/openapi/v1/magicubes/transactions
-// （魔粒账单）、/models（模型目录）。
+// （魔粒账单）、/models（模型目录）。差别只有域名、模型目录和卡片上的字。
 //
-// 2026-12-04 起只保留国内站：国际站（modelscope.ai）的推理网关要求账号先
-// 绑定阿里云，没绑的一律 403 "Please bind your Alibaba Cloud account before
-// use"，而它的网页接口（余额、账单）也经常 ECONNRESET。留一个装得上、调不
-// 动的 provider 只会让人以为插件坏了。要恢复的话，把这里那份 AI 常量加回来、
-// index.mjs 里再导出一个实例就行 —— 其余代码本来就是按 profile 写的。
+// 一个插件包里注册两个 provider，不是一个 provider 装两个站的账号：
+// magpie 的 provider.models 钩子每次只在「第一个账号」的身份下被问一次
+// （host.js 的 info()：accountsOf(readAuth(), id)[0]），一个 provider 混装
+// 两个站的令牌，列出来的模型只会是其中一个站的，另一个站的账号一调用就 401。
+// 两个 provider 各有自己的模型列表、用量卡和签到，互不影响。
 //
-// 模型知识（窗口、收不收图、思考、能不能调、倍率）全在 catalog.json 里，
-// 由 scripts/sync-catalog.mjs 量出来 —— 手写表在 2026-12-04 那次体检里暴露了
-// 问题：40 个条目有 23 个调不动，而表里全写着 active。
+// 这里只留站点常量。模型知识（窗口、收不收图、思考、能不能调、倍率）全在
+// catalog.json 里，由 scripts/sync-catalog.mjs 量出来 —— 手写表在 2026-12-04
+// 那次体检里暴露了问题：国内站 40 个条目有 23 个调不动，而表里全写着 active。
 
 export const CN = {
   id: "modelscope-cn",
@@ -28,9 +28,24 @@ export const CN = {
   wrongSite: "令牌失效，或不是国内站 modelscope.cn 的令牌",
 }
 
-export const SITES = [CN]
+export const AI = {
+  id: "modelscope-ai",
+  name: "魔搭 ModelScope（国际站）",
+  plan: "魔搭社区（国际版）",
+  where: "国际站",
+  site: "https://www.modelscope.ai",
+  api: "https://api-inference.modelscope.ai/v1",
+  keyLabel: "国际站 modelscope.ai 的访问令牌",
+  keyHint: "ms-…（modelscope.ai 个人中心生成）",
+  docs: "https://modelscope.ai/docs/model-service/API-Inference/intro",
+  envApi: "MODELSCOPE_AI_API_BASE",
+  envSite: "MODELSCOPE_AI_SITE_URL",
+  wrongSite: "令牌失效，或不是国际站 modelscope.ai 的令牌",
+}
 
-// 接口路径。
+export const SITES = [CN, AI]
+
+// 接口路径：两站同构。
 export const PATHS = {
   loginInfo: "/api/v1/users/login/info",
   usersMe: "/openapi/v1/users/me",

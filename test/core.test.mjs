@@ -6,7 +6,7 @@ import { beijingDay, bucketize, nextBeijingReset, summarize, vendorTime } from "
 import { usageCard } from "../src/usage.mjs"
 import { fallbackEntries, modelEntry } from "../src/models.mjs"
 import { _setCatalog, displayName, entryOf, loadCatalog, rateOf, statusFromValue } from "../src/catalog.mjs"
-import { ModelScopeCnPlugin, _internal } from "../index.mjs"
+import { ModelScopeAiPlugin, ModelScopeCnPlugin, _internal } from "../index.mjs"
 
 const DAY = "2026-11-18"
 
@@ -340,12 +340,15 @@ test("withUsageOption 只给流式 chat 请求补 include_usage", () => {
   assert.equal(_internal.withUsageOption("https://x/v1/embeddings", other), other)
 })
 
-test("插件导出一个实例，带 config / auth（loader、usage、checkin）/ provider", async () => {
+test("插件导出两个实例，每个都带 config / auth（loader、usage、checkin）/ provider", async () => {
   _setCatalog(undefined) // 上一条注入的假目录别带到这条：这里要看真 catalog 的兜底
   const tagged = _internal.withSignIn(new Response("x", { status: 401 }), "expired")
   assert.equal(tagged.status, 401)
   assert.equal(tagged.headers.get("x-magpie-sign-in"), "expired")
-  for (const [fn, id, name] of [[ModelScopeCnPlugin, "modelscope-cn", "魔搭 ModelScope（国内站）"]]) {
+  for (const [fn, id, name] of [
+    [ModelScopeCnPlugin, "modelscope-cn", "魔搭 ModelScope（国内站）"],
+    [ModelScopeAiPlugin, "modelscope-ai", "魔搭 ModelScope（国际站）"],
+  ]) {
     const plugin = await fn({})
     assert.equal(plugin.auth.provider, id)
     assert.equal(typeof plugin.auth.loader, "function")

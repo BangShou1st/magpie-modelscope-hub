@@ -2,23 +2,21 @@
 
 插件列表里的显示名：**ModelScope Hub**（`package.json` 的 `magpie.name`）。
 
-魔搭（ModelScope，国内站 modelscope.cn）的 magpie 插件：模型调用、魔粒用量卡、每日签到，一个 provider 全包。
+魔搭（ModelScope）的 magpie 插件，两块站点各一套，装一个插件全拿下：
 
-| 能力 | |
-| --- | --- |
-| 模型调用（API-Inference） | ✅ `modelscope-cn` |
-| 魔粒用量卡（余额 / 今日发放 / 今日花费 / 逐笔魔粒） | ✅ |
-| 每日签到（自动领当日魔粒） | ✅ |
-| 账号显示名写回 | ✅ |
+| | 国内站 modelscope.cn | 国际站 modelscope.ai |
+| --- | --- | --- |
+| 模型调用（API-Inference） | ✅ `modelscope-cn` | ✅ `modelscope-ai` |
+| 魔粒用量卡（余额 / 今日发放 / 今日花费 / 逐笔魔粒） | ✅ | ✅ |
+| 每日签到（自动领当日魔粒） | ✅ | ✅ |
+| 账号显示名写回 | ✅ | ✅ |
 
 模型目录、上下文窗口、图片能力、思考档位、魔粒倍率全部来自仓库里的
 `catalog.json`，由 `scripts/sync-catalog.mjs` 探测生成，源码里没有手写表。
 
-> **0.2.0 起移除国际站（modelscope.ai）**。那边的推理网关要求账号先绑定阿里云，
-> 没绑的一律 403 `Please bind your Alibaba Cloud account before use`，网页接口
-> 也经常 ECONNRESET。留一个装得上、调不动的 provider 只会让人以为插件坏了。
-> 需要国际站的人可以用 0.1.x。代码是按 profile 写的，恢复只需在 `src/sites.mjs`
-> 加回 `AI` 常量、`index.mjs` 再导出一个实例。
+> 国际站在 0.2.0 里短暂移除过（那边推理网关要求账号先绑定阿里云，没绑一律
+> 403），0.2.1 又加回来了：绑定之后模型确实能调，`Qwen4-35B-A3B`、`GLM-5.2`
+> 实测都是 200。没绑阿里云的账号会看到 `blocked`——列表里在，但调不动。
 
 ---
 
@@ -40,7 +38,7 @@ magpie plugin add github:BangShou1st/magpie-modelscope-hub
 
 ```powershell
 magpie plugin add "D:\magpie-plugin\magpie-modelscope-hub"
-magpie plugin list          # 应能看到 ModelScope Hub，Provides modelscope-cn
+magpie plugin list          # 应能看到 ModelScope Hub，Provides 两个 provider
 ```
 
 卸载：
@@ -53,10 +51,11 @@ magpie plugin rm magpie-modelscope-hub
 
 ## 登录
 
-令牌在 modelscope.cn 个人中心生成，形如 `ms-…`。
+令牌在各自站点个人中心生成，形如 `ms-…`；**国内站的令牌在国际站无效，反之亦然**。
 
 ```powershell
-magpie plugin login modelscope-cn
+magpie plugin login modelscope-cn   # 国内站
+magpie plugin login modelscope-ai   # 国际站（账号要先在 modelscope.ai 绑定阿里云）
 ```
 
 同一个 provider 下可以放多个账号（多把令牌轮询），每个账号的签到、余额各自独立。
@@ -67,7 +66,10 @@ magpie plugin login modelscope-cn
 
 ### 调用
 
-`auth.loader` 把该账号的请求转发到 `https://api-inference.modelscope.cn/v1`。
+`auth.loader` 把该账号的请求转发到本站的 API-Inference：
+
+- 国内站 `https://api-inference.modelscope.cn/v1`
+- 国际站 `https://api-inference.modelscope.ai/v1`
 
 上游答案原样交回，只额外说明它对「登录」意味着什么：
 
@@ -86,7 +88,8 @@ magpie plugin login modelscope-cn
 
 这些字段全部放在仓库根目录的 **`catalog.json`** 里，由 `scripts/sync-catalog.mjs`
 探测量出来，源码里没有第二份手写表。登录前或拉取失败时，兜底列表也只从
-`catalog.json` 里取「确认可调」的那部分：40 个条目里 20 个实测调不动，被滤掉。
+`catalog.json` 里取「确认可调」的那部分：国内站 40 个条目里 18 个能调，国际站
+38 个里 10 个能调，其余被滤掉。
 
 ### catalog.json 里每个字段怎么来的
 
@@ -269,12 +272,12 @@ magpie 自己按「每个账号每个北京日一次、失败半小时后重问�
 | | msmoli | ms-ai | 本插件 |
 | --- | --- | --- | --- |
 | 国内站调用模型 | ❌（说聊天交给内置 `modelscope` 预设） | ❌ | ✅ |
+| 国际站调用模型 | ❌ | ✅ | ✅ |
 | 国内站签到 / 余额 | ✅ | ❌ | ✅ |
+| 国际站签到 / 余额 | ✅ | ✅ | ✅ |
 | 签到时段窗口（默认 08:30–10:00 才领） | ✅ 配置文件可调 | ❌ | ❌ 交给 magpie 的 CheckinAt |
 | 连签天数 streak | ✅ | ❌ | ❌ |
 | 模型属性（窗口 / 图片 / 档位 / 倍率） | ❌ | ❌ | ✅ 由 `catalog.json` 提供 |
-
-`ms-ai` 只做国际站推理，0.2.0 起本插件不再提供国际站，它不在对比范围里。
 
 脱敏那套（令牌回声、代理页面、乱码截断等）本插件没有搬：它服务的是「卡片和
 日志里不出现令牌」。本插件的报错只带 HTTP 状态和厂商消息，不拼 token 原文，
@@ -286,8 +289,10 @@ magpie 自己按「每个账号每个北京日一次、失败半小时后重问�
 
 | 环境变量 | 作用 |
 | --- | --- |
-| `MODELSCOPE_CN_API_BASE` | API-Inference 地址 |
-| `MODELSCOPE_CN_SITE_URL` | 网页接口地址 |
+| `MODELSCOPE_CN_API_BASE` | 国内站 API-Inference 地址 |
+| `MODELSCOPE_CN_SITE_URL` | 国内站网页接口地址 |
+| `MODELSCOPE_AI_API_BASE` | 国际站 API-Inference 地址 |
+| `MODELSCOPE_AI_SITE_URL` | 国际站网页接口地址 |
 
 ## 测试
 
@@ -297,7 +302,7 @@ node --test
 ```
 
 28 个用例：26 个单元（北京时间换算、账单汇总与额度分桶、用量卡三种形态、目录状态
-映射、窗口优先级、档位顺序、倍率只认国内站、兜底只收可调、auth 与 provider 的钩子
+映射、窗口优先级、档位顺序、倍率只认国内站、兜底只收可调、两个 provider 的钩子
 形状）+ 1 个目录完整性检查（仓库里那份 `catalog.json` 每条都有状态、窗口、能力，
 不会因为改坏了 JSON 让插件静默降级）+ 2 个端到端
 （起一个本地假站点，跑通「签到 → 到账 → 用量卡 → 模型列表」和「401 标记过期」

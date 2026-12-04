@@ -23,7 +23,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { CN } from "../src/sites.mjs"
+import { AI, CN } from "../src/sites.mjs"
 import { displayName } from "../src/catalog.mjs"
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -51,7 +51,10 @@ const ONLY_IDS = (() => {
   return list.length ? new Set(list) : null
 })()
 
-const sites = [{ profile: CN, key: "modelscope-cn", label: "国内站" }]
+const sites = [
+  { profile: CN, key: "modelscope-cn", label: "国内站" },
+  { profile: AI, key: "modelscope-ai", label: "国际站" },
+].filter((s) => !has("--cn") && !has("--ai") ? true : has("--cn") ? s.key === "modelscope-cn" : s.key === "modelscope-ai")
 
 const log = (...a) => { if (!QUIET) console.log(...a) }
 
@@ -222,8 +225,8 @@ function statusFromProbe(probe, modality) {
   // 所以不能当成「模型死了」写进 deprecated。
   if (probe.status === 401 || probe.status === 403) return "blocked"
   if (/bind your alibaba cloud account/i.test(msg)) return "blocked"
-  if (/has no provider supported|Unsupported model/i.test(msg)) return "unsupported"
-  if (/does not exist/i.test(msg)) return "gone"
+  if (/has no provider supported|Unsupported model|Service route not found/i.test(msg)) return "unsupported"
+  if (/does not exist|Invalid model id/i.test(msg)) return "gone"
   return "error"
 }
 
