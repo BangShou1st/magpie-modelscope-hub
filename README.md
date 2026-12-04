@@ -97,76 +97,118 @@ magpie plugin login modelscope-ai
 
 ### 模型目录
 
-`provider.models` 每列一次就问一次厂商的 `/models`，按令牌缓存 30 分钟。登录
-前或拉取失败时退回内置兜底：
+`provider.models` 每列一次就问一次厂商的 `/models`，按令牌缓存 30 分钟。但
+`/v1/models` 只回 id：上下文多大、收不收图、是不是思考模型、能不能调、一次
+扣多少魔粒，一个都没有。
 
-- 国内站 7 个（models.dev 目录里 `modelscope` 一项：Qwen3 系列 + GLM-4.6/4.5）
-- 国际站 3 个（上游 2026-11-02 逐个 `provider test` 过、确认可调用的旗舰模型）
+这些字段全部放在仓库根目录的 **`catalog.json`** 里，由 `scripts/sync-catalog.mjs`
+探测量出来，源码里没有第二份手写表。登录前或拉取失败时，兜底列表也只从
+`catalog.json` 里取「确认可调」的那部分：
 
-国际站目录里那些列得出但调不动的（Ambassador 档 Qwen、400 "has no provider
-supported" 的条目）标成 `deprecated`，magpie 会把它们从选择器和路由组里滤掉。
-国内站没有逐个实测，不设黑名单。
+- 国内站 20 个（40 个条目里 20 个实测调不动，被滤掉）
+- 国际站 24 个（没有 `modelscope.ai` 令牌，只有免费属性，状态一律 `unknown`）
+
+### catalog.json 里每个字段怎么来的
+
+| 字段 | 探测方式 | 花魔粒吗 |
+| --- | --- | --- |
+| id 列表 | `GET /v1/models` | 免费 |
+| 收不收图（`modality`） | 模型页 `/api/v1/models/<id>` 的 `Data.Tasks` pipeline 标签，配合模型卡的 `ACCEPTS_VISION` | 免费 |
+| 上下文（`ctx`） | 仓库 `config.json` 的 `max_position_embeddings` | 免费 |
+| 真实上限（`ctxReal`） | 发一个超长请求，读报错 `Range of input length should be [1, 258048]`；被拒的请求不计费 | 免费 |
+| 能不能调（`status`） | 一次 `max_tokens: 16` 的 chat | 约 1–2 魔粒/个 |
+| 是不是思考模型（`reasoning`） | 同一次 chat 看 `reasoning_content` / `usage.completion_tokens_details.reasoning_tokens` | 0（复用上面那次） |
+| 档位（`efforts`） | 故意传一个非法的 `reasoning_effort`，网关回 `must be one of: 'none','minimal',…` | 免费（400） |
+| 魔粒倍率（`rate`） | 最小请求 + 当天账单 `SPEND_CONFIRM` 的 `model_tier` 变化 | 1 次调用 |
+
+三条反直觉的实测结论，都是踩过的坑：
+
+- **图片能力不能靠「发图试试」判断**。给纯文本的 `XingChen-AGI/Xing4.1-Preview`
+  发一张 32×32 红图，它返回 200 并正常聊天，只是完全没看图——网关不校验、模型
+  也不报错。只有 pipeline 标签和模型卡是可信的。
+- **档位不要从模型卡正则里抠**。网关对非法值的 400 回复里就是该模型的合法枚举，
+  每个模型还不一样：`Qwen3.8-Flash-Next` 是 7 档（没有 `off`），`Qwen4` 是 8 档。
+- **`has no provider supported` 不等于模型不存在**。国内站 40 个条目里 9 个是
+  这句、9 个是令牌没授权（401/403）、2 个 404、1 个 429，真正能调的只有 20 个。
+
+### 怎么更新目录
+
+```powershell
+npm run sync                     # 两个站，7 天内测过的沿用，只补新的
+npm run sync -- --fresh          # 全部重测（约 40 次调用）
+npm run sync -- --cn --free      # 只拉免费属性，不花魔粒
+node scripts/sync-catalog.mjs --only "Qwen/Qwen4-35B-A3B" --fresh   # 单测一条
+```
+
+每测完 3 个模型就落盘一次，中途 Ctrl-C 不会白花已经花掉的魔粒。国内站 40 条
+全量大约 5 分钟。
+
+目录里没有的新 id 不用等下一次 sync：`provider.models` 拉到未知 id 时只补拉免费
+的两样（pipeline + `config.json`），10 分钟内不重复试，属性按默认值先列出来。
 
 ### 图片与多模态
 
-`/v1/models` 同样给不了「收不收图」。之前每个模型都写 `image: false`，在 magpie
-里这不是「不知道」，而是**明说「不支持」**：网关会把图片先描述成文字，视觉模型
-也用不上自家的眼睛。现在 `src/modalities.mjs` 按魔搭模型页的 pipeline 标签补：
+`/v1/models` 同样给不了「收不收图」。在 magpie 里 `image: false` 不是「不知道」，
+而是**明说「不支持」**：网关会把图片先描述成文字，视觉模型也用不上自家的眼睛。
+所以 `modality` 分三种，sync 时按 pipeline 标签 + 模型卡判定：
 
-| pipeline | 例子 | 声明 |
+| modality | 依据 | 声明 |
 | --- | --- | --- |
-| `image-text-to-text` | Qwen3.5 / 3.8 全系、DeepSeek-V4.1、InternVL、ERNIE-VL、Kimi-K3.1、MiniMax-M3、Intern-S | 收图，出文本 |
-| `text-generation` | DeepSeek-V4 / V4-Pro、GLM、Nex、Step-5 | 只说自己是文本模型，不硬写「不收图」 |
-| `image-to-image` | Qwen-Image-Edit、MusePublic/Qwen-Image-Edit | 只收图、只出图；`output.text: false`，magpie 会把它从聊天列表摘掉，只在画图入口出现 |
+| `vision` | pipeline `image-text-to-text`，或模型卡写 accepts images | 收图，出文本 |
+| `text` | pipeline `text-generation` | 只说自己是文本模型，不硬写「不收图」 |
+| `image` | pipeline `image-to-image`（Qwen-Image-Edit 两个） | 只收图、只出图；`output.text: false`，magpie 会把它从聊天列表摘掉，只在画图入口出现 |
 
-2026-11-18 对国内站 38 个模型逐个核过 pipeline 标签。表里没有的新 id 只报文本、
-不声明图片能力，将来上的视觉模型仍能收到图，不会被本地网关先挡掉。
+目录里查不到的 id 一律当纯文本，不声明图片能力——将来上的视觉模型仍能收到图，
+不会被本地网关先挡掉。
 
 ### 上下文窗口
 
-`/v1/models` 不报窗口大小。之前所有线上模型吃默认 128K，对 1M 窗口的
-DeepSeek-V4.1 / GLM-5.2 是错的：dsh 按「窗口 − 72K」当压缩阈值，128K 只剩
-54272 令牌，一条 66K 的对话就会「压缩失败、切不过去」。现在 `src/limits.mjs`
-按模型仓库 `config.json` 的 `max_position_embeddings`（含 `text_config` /
-`llm_config` 里的）逐个补：DeepSeek 四兄弟 1M、GLM-5.2 1M、Qwen3.5/3.8 全系
-256K、GLM-4.7-Flash 202752、Intern-S1 64K。查不到的仍按 128K，不乱报。
+`/v1/models` 不报窗口大小。窗口优先级是 **实测值 > 仓库声明值 > 128K**：
+
+| 模型 | config 声明 | 实测 |
+| --- | --- | --- |
+| `Qwen/Qwen3.5-*` 全系 | 262144 | 258048（预留 4K） |
+| `Qwen/Qwen3.8-*`、`Qwen4-35B-A3B` | 262144 / 1048576 | 983616 |
+| `deepseek-ai/DeepSeek-V4-Pro-0813` | 1048576 | 1000000 |
+| `MiniMax/MiniMax-M1-80k` | 10240000（外推位置） | 81920（按名字） |
+
+差几千不重要，差一个量级很重要：dsh 按「窗口 − 72K」当压缩阈值，把 1M 的模型
+报成 128K，一条 66K 的对话就会「压缩失败、切不过去」。
+
+两条例外：`ctx <= 131072` 的模型不实测（config 一直准，而 SQL 类小模型吃十几万
+字符的探针要跑好几分钟）；名字里带 `-80k` 这类写法时以名字为准，因为 config
+往往填的是外推位置。
 
 输出上限没有按模型的可靠来源，统一 8192。
 
 ### 推理强度
 
-`/v1/models` 只给 id，给不了「是不是思考模型」「支持哪几档推理强度」。不补这张
-表，实时目录一拉到，兜底里的 `reasoning: true` 会全丢（线上 38 个模型都变成非
-思考模型），选择器里也没有强度可选。所以 `src/capabilities.mjs` 按系列补：
+`/v1/models` 给不了「是不是思考模型」「支持哪几档」。两个都只信实测：
 
-| 系列 | 依据 | 思考 | 强度档位 |
-| --- | --- | --- | --- |
-| `nex-agi/Nex-N2.5-*` | 模型卡 | ✅ | none / medium / high |
-| `Qwen/Qwen3.8-Flash-Next` | 模型卡（默认 xhigh） | ✅ | low / medium / xhigh |
-| `Qwen/Qwen3.5-*` | 模型卡（默认思考，开关型） | ✅ | — |
-| `Qwen/Qwen3.8-27B` | 模型卡（默认 xhigh） | ✅ | low / medium / xhigh |
-| `deepseek-ai/DeepSeek-V4*` | 思考模型（输出 reasoning_content） | ✅ | — |
-| `ZhipuAI/GLM-4.5 / 4.6 / 4.7 / 5.2` | models.dev 目录 | ✅ | — |
+- `reasoning`：那次探活 chat 的响应里出现 `reasoning_content`，或 usage 里
+  `reasoning_tokens > 0`
+- `efforts`：传 `reasoning_effort: "__probe__"`，网关 400 回
+  `'reasoning_effort' must be one of: 'none', 'off', …`，照单全收
 
 档位用 OpenCode 的写法 `{ <档位>: { reasoningEffort: <档位> } }`，由
-`@ai-sdk/openai-compatible` 发成请求体的 `reasoning_effort`。
+`@ai-sdk/openai-compatible` 发成请求体的 `reasoning_effort`。没有枚举、模型卡也
+没写的 id 一律不猜：`variants` 留空、`reasoning` 不写 true。一个填了档位但上游
+不认的变体，会让用户选「high」而实际仍是默认档——比没有更糟。
 
-没有文档依据的 id 一律不猜：`variants` 留空、`reasoning` 不硬写 true。一个填了
-档位但上游不认的变体，会让用户选「high」而实际仍是默认档——比没有更糟。国内站
-38 个模型里，15 个标了思考，其中 4 个有档位。
+国内站 20 个可用模型里，9 个标了思考，8 个有档位。
 
 ### 每个模型消耗多少魔粒（倍率）
 
 官方只给三档价：轻量 0.5、主流 1、旗舰 2 魔粒/次，但**没有「哪个模型属于哪档」
 的接口**。`/v1/models` 只回 id；模型详情 API 里没有价格、`magicube` 或 `tier`
-字段；模型页上那句「预计消耗魔粒」是前端算的。所以这张表是实测出来的：
+字段；模型页上那句「预计消耗魔粒」是前端算的。所以这张表也是实测出来的：
 
 1. 对每个模型打一次 `max_tokens: 1` 的最小请求
 2. 读当天账单，看 `SPEND_CONFIRM` 里哪个 `model_tier` 的 `count` 加了 1
 3. 加的 `total_amount / count` 就是单价
 
-2026-11-19 对国内站逐个测过（`_probe/rate-sweep.mjs`），实测结果写进
-`src/rates.mjs`，作为模型的 `rate` 字段交给 magpie：
+2026-11-19 对国内站逐个测过（`_probe/rate-sweep.mjs`），结果写在 `catalog.json`
+的 `rate` 字段里，交给 magpie：
 
 | 单价 | 模型 |
 | --- | --- |
@@ -175,11 +217,11 @@ DeepSeek-V4.1 / GLM-5.2 是错的：dsh 按「窗口 − 72K」当压缩阈值�
 | 2 魔粒/次 | `deepseek-ai/DeepSeek-V4-Pro-0813`、`deepseek-ai/DeepSeek-V4.1-Flash-1017`、`Qwen/Qwen3.5-397B-A17B`、`ZhipuAI/GLM-5.2` |
 
 返回「has no provider supported」或 401 的模型测不到，就不给 `rate`——没数不猜。
-国际站还没登录、也没实测，同样不显示倍率。
+新上架、还没测过的模型也不显示倍率，不是「免费」。国际站按 USD 计价、字段对不上，
+那边不写倍率。
 
 magpie 的模型选择器会把它画成 `2×` 这样的小标签，和 WorkBuddy 的 `credits`
-倍率是同一个字段（`internal/plugin/providers.go` 的 `Rate`）。上面这 17 个模型
-之外，选择器里不显示倍率，不是「免费」。
+倍率是同一个字段（`internal/plugin/providers.go` 的 `Rate`）。
 
 ### 一次请求花了多少魔粒？
 
@@ -277,8 +319,10 @@ cd D:\magpie-plugin\magpie-modelscope-hub
 node --test
 ```
 
-19 个用例：17 个单元（北京时间换算、账单汇总与额度分桶、用量卡三种形态、模型
-条目形态与 deprecated 判定、推理强度覆盖、图片与多模态能力、两个 provider 的钩子形状）+ 2 个端到端
+28 个用例：26 个单元（北京时间换算、账单汇总与额度分桶、用量卡三种形态、目录状态
+映射、窗口优先级、档位顺序、倍率只认国内站、兜底只收可调、两个 provider 的钩子
+形状）+ 1 个目录完整性检查（仓库里那份 `catalog.json` 每条都有状态、窗口、能力，
+不会因为改坏了 JSON 让插件静默降级）+ 2 个端到端
 （起一个本地假站点，跑通「签到 → 到账 → 用量卡 → 模型列表」和「401 标记过期」
 两条链路，不联外网、不碰真令牌）。
 
@@ -301,7 +345,7 @@ magpie plugin login modelscope-cn         # 用同一把 ms- 令牌登一次
 | 卡片显示「令牌失效，或不是国际站 modelscope.ai 的令牌」 | 令牌登错了站：国内站令牌要登 `modelscope-cn` |
 | 卡片只有「合计 230 可用」，没有今日发放 | 账单读不到（403 风控 / 网络），余额是好的 |
 | 签到报「被魔搭风控拒绝（HTTP 403）」 | 站点风控；`failed` 会半小时后重试，别频繁手动点 |
-| 模型列表只有 3 个（国际站）/ 7 个（国内站） | `/models` 没拉到，正在用内置兜底，不是故障 |
+| 模型列表比预期少 | `catalog.json` 缺失或没同步过：跑一次 `npm run sync`；国际站没令牌时只有免费属性，调不动的条目也会先列出来 |
 
 ## 不做的事
 

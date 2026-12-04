@@ -2,8 +2,9 @@
 //
 // magpie 的用量账本有一条 credits（internal/usage/ledger.go）：记录响应里
 // usage.credit 说的「这一笔花了多少积分」，WorkBuddy 就是靠它按请求显示的。
-// 魔搭的响应只有 token 用量，没有这个字段；但按次计费、单价已知（src/rates.mjs），
-// 所以由插件补上 —— 对实测过的模型，这个数和厂商实际扣的一样。
+// 魔搭的响应只有 token 用量，没有这个字段；但按次计费、单价已知（catalog.json
+// 里的 rate，由 scripts/sync-catalog.mjs 实测），所以由插件补上 —— 对实测过
+// 的模型，这个数和厂商实际扣的一样。
 //
 // 只动成功响应；4xx/5xx 不扣魔粒，不写。没实测过单价的模型不写，不猜。
 

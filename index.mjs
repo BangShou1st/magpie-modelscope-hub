@@ -13,11 +13,11 @@
 
 import { AI, CN } from "./src/sites.mjs"
 import { apiBase } from "./src/sites.mjs"
-import { modelsFor } from "./src/models.mjs"
+import { fallbackEntries, modelsFor } from "./src/models.mjs"
 import { checkinFor } from "./src/checkin.mjs"
 import { dropLive, noteCall, resetLive, usageFor } from "./src/usage.mjs"
 import { resetModelsCache } from "./src/models.mjs"
-import { rateOf } from "./src/rates.mjs"
+import { rateOf } from "./src/catalog.mjs"
 import { requestModel, withCredit, withUsageOption } from "./src/credit.mjs"
 
 // 魔搭的方块标（models.dev 那份），内联成 data URI：不联网也能画出来。
@@ -30,13 +30,14 @@ function makePlugin(profile) {
     const client = input?.client
     return {
       // 先声明 provider 与兜底模型：登录之前、/models 拉不到时，选择器里也有东西。
+      // 这份来自 catalog 里确认可调的那些，不再是一份写死的名单。
       config: async (cfg) => {
         cfg.provider ??= {}
         cfg.provider[profile.id] ??= {
           name: profile.name,
           npm: "@ai-sdk/openai-compatible",
           api: apiBase(profile),
-          models: profile.fallback,
+          models: fallbackEntries(profile),
         }
       },
 

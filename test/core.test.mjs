@@ -4,13 +4,20 @@ import assert from "node:assert/strict"
 import { AI, CN } from "../src/sites.mjs"
 import { beijingDay, bucketize, nextBeijingReset, summarize, vendorTime } from "../src/net.mjs"
 import { usageCard } from "../src/usage.mjs"
-import { displayName, fallbackEntries, modelEntry } from "../src/models.mjs"
+import { fallbackEntries, modelEntry } from "../src/models.mjs"
+import { _setCatalog, displayName, entryOf, loadCatalog, rateOf, statusFromValue } from "../src/catalog.mjs"
 import { ModelScopeAiPlugin, ModelScopeCnPlugin, _internal } from "../index.mjs"
 
 const DAY = "2026-11-18"
 
 function row(over = {}) {
   return { type: "EARN", rule_key: "daily_active", gmt_created: DAY, total_amount: 200, ...over }
+}
+
+// 目录测试用一份注入的假数据：真目录会随厂商上架下架变化，拿它断言
+// 具体 id 的存活，测试会在模型下架那天莫名其妙地红。
+function useCatalog(models, providerId = "modelscope-cn") {
+  _setCatalog({ updated: "2026-12-04", sites: { [providerId]: { models } } })
 }
 
 test("vendorTime 按北京时间解析，不按本机时区", () => {
@@ -113,89 +120,176 @@ test("usageCard 余额归零且今天没发东西时，给出到下一次发放�
   assert.ok(Date.parse(card.windows[0].resetsAt) > Date.now())
 })
 
-test("modelEntry 是完整形态：能力、限额、发布日都在", () => {
-  const entry = modelEntry(AI, "deepseek-ai/DeepSeek-V4.1-Flash-1017", 1780000000)
-  assert.equal(entry.providerID, "modelscope-ai")
-  assert.equal(entry.limit.context, 1048576)
-  assert.equal(entry.capabilities.reasoning, true)
-  assert.equal(entry.capabilities.input.image, true)
-  assert.equal(entry.release_date.length, 10)
-  assert.equal(entry.api.npm, "@ai-sdk/openai-compatible")
-})
-
-test("modelEntry 把实测不可调用的国际站模型标成 deprecated", () => {
-  assert.equal(modelEntry(AI, "deepseek-ai/DeepSeek-V4-Pro").status, "deprecated")
-  assert.equal(modelEntry(AI, "Qwen-Ambassador/Qwen3-8B").status, "deprecated")
-  assert.equal(modelEntry(AI, "deepseek-ai/DeepSeek-V4-Pro-0813").status, "active")
-  // 国内站没有黑名单，目录里列出来的一律可用
-  assert.equal(modelEntry(CN, "Qwen/Qwen3-30B-A3B-Instruct-2507").status, "active")
-})
-
 test("displayName 把厂商 id 读成人看的名字", () => {
   assert.equal(displayName("deepseek-ai/DeepSeek-V4.1-Flash-1017"), "DeepSeek V4.1 Flash 1017")
   assert.equal(displayName("Qwen/Qwen3-Coder-30B-A3B-Instruct"), "Qwen3 Coder 30B A3B Instruct")
 })
 
-test("推理强度按文档覆盖：Nex-N2.5 三档、Qwen3.8-Flash-Next 三档", () => {
-  const nex = modelEntry(AI, "nex-agi/Nex-N2.5-Pro")
-  assert.equal(nex.capabilities.reasoning, true)
-  assert.deepEqual(Object.keys(nex.variants), ["none", "medium", "high"])
-  assert.deepEqual(nex.variants.high, { reasoningEffort: "high" })
-
-  const qwen = modelEntry(CN, "Qwen/Qwen3.8-Flash-Next")
-  assert.equal(qwen.capabilities.reasoning, true)
-  assert.deepEqual(Object.keys(qwen.variants), ["low", "medium", "xhigh"])
+test("modelEntry 用目录里的名字，查不到才拆 id", () => {
+  useCatalog({ "Qwen/Qwen4-35B-A3B": { name: "Qwen4 35B A3B", status: "ok" } })
+  assert.equal(modelEntry(CN, "Qwen/Qwen4-35B-A3B").name, "Qwen4 35B A3B")
+  assert.equal(modelEntry(CN, "new-vendor/Some-New-Model").name, "Some New Model")
 })
 
-test("实时目录里的思考模型不会因为查不到兜底就丢掉 reasoning", () => {
-  // 这些 id 只存在于线上 /models，兜底里没有
-  assert.equal(modelEntry(CN, "Qwen/Qwen3.5-397B-A17B").capabilities.reasoning, true)
-  assert.equal(modelEntry(CN, "Qwen/Qwen3.8-27B").capabilities.reasoning, true)
-  assert.equal(modelEntry(CN, "deepseek-ai/DeepSeek-V4-Pro-0813").capabilities.reasoning, true)
-  assert.equal(modelEntry(CN, "ZhipuAI/GLM-4.7-Flash").capabilities.reasoning, true)
-  // 没有文档依据的不猜档位、也不乱标思考
-  assert.deepEqual(modelEntry(CN, "Qwen/Qwen3.5-27B").variants, {})
-  assert.equal(modelEntry(CN, "MedAIBase/AntAngelMed").capabilities.reasoning, false)
-  assert.deepEqual(modelEntry(CN, "MedAIBase/AntAngelMed").variants, {})
+test("modelEntry 是完整形态：能力、限额、发布日都在", () => {
+  useCatalog({
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+      name: "DeepSeek V4.1 Flash 1017",
+      modality: "vision",
+      ctxReal: 1048576,
+      reasoning: true,
+      status: "ok",
+    },
+  })
+  const entry = modelEntry(CN, "deepseek-ai/DeepSeek-V4.1-Flash-1017", 1780000000)
+  assert.equal(entry.providerID, "modelscope-cn")
+  assert.equal(entry.limit.context, 1048576)
+  assert.equal(entry.capabilities.reasoning, true)
+  assert.equal(entry.capabilities.input.image, true)
+  assert.equal(entry.capabilities.toolcall, true)
+  assert.equal(entry.release_date.length, 10)
+  assert.equal(entry.api.npm, "@ai-sdk/openai-compatible")
+  assert.equal(entry.cost.input, 0)
 })
 
-test("图片能力按魔搭 pipeline 标签覆盖", () => {
-  // 视觉模型要收图，否则网关会把图先描述成文字
-  for (const id of [
-    "Qwen/Qwen3.8-27B",
-    "Qwen/Qwen3.8-Flash-Next",
-    "Qwen/Qwen3.5-27B",
-    "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-    "PaddlePaddle/ERNIE-4.5-VL-28B-A3B-PT",
-    "moonshotai/Kimi-K3.1-Pro",
-    "stepfun-ai/Step-3.7-Flash",
-  ]) {
-    const entry = modelEntry(CN, id)
-    assert.equal(entry.capabilities.input.image, true, id)
-    assert.equal(entry.capabilities.attachment, true, id)
-    assert.equal(entry.capabilities.output.text, true, id)
+test("目录状态决定 magpie 的 status：只有确认调不动的才摘掉", () => {
+  assert.equal(statusFromValue("ok"), "active")
+  // 429 只是这一刻挤爆，不是没了
+  assert.equal(statusFromValue("limited"), "active")
+  // 没测过（国际站没令牌）不假装是死的
+  assert.equal(statusFromValue("unknown"), "active")
+  assert.equal(statusFromValue("denied"), "deprecated")
+  assert.equal(statusFromValue("gone"), "deprecated")
+  assert.equal(statusFromValue("unsupported"), "deprecated")
+  // 老目录里没有 status 字段
+  assert.equal(statusFromValue(undefined), "active")
+})
+
+test("modelEntry 把实测调不动的模型标成 deprecated", () => {
+  useCatalog({
+    "dead/one": { status: "unsupported" },
+    "dead/two": { status: "denied" },
+    "dead/three": { status: "gone" },
+    "live/one": { status: "ok" },
+    "busy/one": { status: "limited" },
+  })
+  assert.equal(modelEntry(CN, "dead/one").status, "deprecated")
+  assert.equal(modelEntry(CN, "dead/two").status, "deprecated")
+  assert.equal(modelEntry(CN, "dead/three").status, "deprecated")
+  assert.equal(modelEntry(CN, "live/one").status, "active")
+  assert.equal(modelEntry(CN, "busy/one").status, "active")
+  // 目录里压根没有的 id 不预设成死的
+  assert.equal(modelEntry(CN, "brand/new").status, "active")
+})
+
+test("图片能力按目录里的 modality：视觉收图、画图模型不产出文本", () => {
+  useCatalog({
+    "vision/one": { modality: "vision" },
+    "text/one": { modality: "text" },
+    "image/one": { modality: "image" },
+  })
+  const v = modelEntry(CN, "vision/one")
+  assert.equal(v.capabilities.input.image, true)
+  assert.equal(v.capabilities.attachment, true)
+  assert.equal(v.capabilities.output.text, true)
+  // 纯文本不硬写 image:false（那是「明确不收图」），只说自己是文本模型
+  const t = modelEntry(CN, "text/one")
+  assert.equal(t.capabilities.input.image, undefined)
+  assert.equal(t.capabilities.attachment, false)
+  // 画图模型不是聊天模型：不产出文本，交给画图入口
+  const i = modelEntry(CN, "image/one")
+  assert.equal(i.capabilities.output.text, false)
+  assert.equal(i.capabilities.output.image, true)
+})
+
+test("窗口按实测值优先于仓库声明值，两个都没有才回落 128K", () => {
+  useCatalog({
+    "a/real": { ctx: 262144, ctxReal: 258048 },
+    "b/declared": { ctx: 1048576 },
+    "c/none": {},
+  })
+  assert.equal(modelEntry(CN, "a/real").limit.context, 258048)
+  assert.equal(modelEntry(CN, "b/declared").limit.context, 1048576)
+  assert.equal(modelEntry(CN, "c/none").limit.context, 128000)
+})
+
+test("推理强度只来自目录里实测通过的档位，顺序从弱到强", () => {
+  useCatalog({
+    "think/off": { reasoning: true, efforts: ["off", "low", "high", "xhigh"] },
+    "think/switch": { reasoning: true },
+    "plain/one": { reasoning: false },
+  })
+  const q = modelEntry(CN, "think/off")
+  assert.equal(q.capabilities.reasoning, true)
+  assert.deepEqual(Object.keys(q.variants), ["off", "low", "high", "xhigh"])
+  assert.deepEqual(q.variants.high, { reasoningEffort: "high" })
+  // 开关型思考没有分档：空对象表示「这个模型没有分档」，不是「还没做」
+  assert.deepEqual(modelEntry(CN, "think/switch").variants, {})
+  assert.equal(modelEntry(CN, "plain/one").capabilities.reasoning, false)
+})
+
+test("魔粒倍率只认国内站、只写实测过的", () => {
+  useCatalog({ "a/two": { rate: 2 }, "a/half": { rate: 0.5 }, "a/none": {} })
+  assert.equal(rateOf(CN, "a/two"), 2)
+  assert.equal(rateOf(CN, "a/half"), 0.5)
+  assert.equal(rateOf(CN, "a/none"), undefined)
+  assert.equal(modelEntry(CN, "a/two").rate, 2)
+  assert.equal(modelEntry(CN, "a/none").rate, undefined)
+  // 国际站还没人实测过单价（那边按 USD 计价），不显示倍率
+  useCatalog({ "a/two": { rate: 2 } }, "modelscope-ai")
+  assert.equal(rateOf(AI, "a/two"), undefined)
+})
+
+test("兜底列表只收可调的，死模型不进选择器", () => {
+  useCatalog({
+    "live/one": { status: "ok" },
+    "busy/one": { status: "limited" },
+    "dead/one": { status: "gone" },
+    "dead/two": { status: "denied" },
+    "dead/three": { status: "unsupported" },
+  })
+  const list = fallbackEntries(CN)
+  assert.deepEqual(Object.keys(list).sort(), ["busy/one", "live/one"])
+  for (const m of Object.values(list)) assert.equal(m.providerID, "modelscope-cn")
+})
+
+test("仓库里那份 catalog.json 是完整的：每条都有状态和检查日期", () => {
+  _setCatalog(undefined) // 清掉注入，读真文件
+  const cat = loadCatalog()
+  const sites = Object.entries(cat.sites ?? {})
+  assert.ok(sites.length >= 1, "catalog.json 至少有一个站点")
+  for (const [provider, body] of sites) {
+    const models = body?.models ?? {}
+    const ids = Object.keys(models)
+    assert.ok(ids.length > 0, `${provider} 没有模型`)
+    for (const id of ids) {
+      const m = models[id]
+      assert.ok(["text", "vision", "image"].includes(m.modality), `${id} 的 modality 不合法`)
+      assert.ok(typeof m.status === "string" && m.status, `${id} 没有 status`)
+      // 只有真调通过的才算测过思考能力；国际站没令牌就只有免费属性，
+      // 画图模型不在 chat 端点上，两者都不该硬写一个 reasoning。
+      if (m.status === "ok" && m.modality !== "image") {
+        assert.equal(typeof m.reasoning, "boolean", `${id} 没有 reasoning`)
+      }
+      if (m.status === "ok") assert.ok(m.checked, `${id} 是可调模型却没有检查日期`)
+      for (const k of ["ctx", "ctxReal", "rate"]) {
+        if (k in m) assert.equal(typeof m[k], "number", `${id} 的 ${k} 不是数字`)
+      }
+      if (m.efforts) assert.ok(Array.isArray(m.efforts) && m.efforts.length, `${id} 的 efforts 是空的`)
+    }
   }
-  // 纯文本模型不硬写 image:false（那是「明确不收图」），只说自己是文本模型
-  const text = modelEntry(CN, "deepseek-ai/DeepSeek-V4-Pro")
-  assert.equal(text.capabilities.input.image, undefined)
-  assert.equal(text.capabilities.attachment, false)
-  // 图片编辑模型不是聊天模型：不产出文本，交给画图入口
-  const edit = modelEntry(CN, "Qwen/Qwen-Image-Edit")
-  assert.equal(edit.capabilities.output.text, false)
-  assert.equal(edit.capabilities.output.image, true)
-  // 目录里查不到的新 id 一样不硬写「不收图」
-  assert.equal(modelEntry(CN, "early-access/EA-29B-A4B").capabilities.input.image, undefined)
 })
 
-test("魔粒倍率只写实测过的：旗舰 2、主流 1、轻量 0.5", () => {
-  assert.equal(modelEntry(CN, "Qwen/Qwen3.8-27B").rate, 1)
-  assert.equal(modelEntry(CN, "Qwen/Qwen3.5-397B-A17B").rate, 2)
-  assert.equal(modelEntry(CN, "nex-agi/Nex-N2.5-mini").rate, 0.5)
-  // 没测到的不给值，不拿别的模型猜
-  assert.equal(modelEntry(CN, "moonshotai/Kimi-K3.1-Pro").rate, undefined)
-  assert.equal(modelEntry(CN, "early-access/EA-29B-A4B").rate, undefined)
-  // 国际站没有实测数据，不显示倍率
-  assert.equal(modelEntry(AI, "deepseek-ai/DeepSeek-V4.1-Flash-1017").rate, undefined)
+test("entryOf 只按 provider 分家，两个站的同名 id 互不串", () => {
+  _setCatalog({
+    sites: {
+      "modelscope-cn": { models: { "x/y": { status: "ok", ctx: 1000 } } },
+      "modelscope-ai": { models: { "x/y": { status: "gone", ctx: 2000 } } },
+    },
+  })
+  assert.equal(entryOf("modelscope-cn", "x/y").ctx, 1000)
+  assert.equal(entryOf("modelscope-ai", "x/y").ctx, 2000)
+  assert.equal(entryOf("modelscope-cn", "nope"), undefined)
 })
 
 test("withCredit 把这一笔的魔粒写进 JSON 的 usage", async () => {
@@ -241,24 +335,8 @@ test("withUsageOption 只给流式 chat 请求补 include_usage", () => {
   assert.equal(_internal.withUsageOption("https://x/v1/embeddings", other), other)
 })
 
-test("模型窗口按 config.json 覆盖：DeepSeek 1M、Qwen3.5/3.8 256K", () => {
-  assert.equal(modelEntry(CN, "deepseek-ai/DeepSeek-V4.1-Flash-1017").limit.context, 1048576)
-  assert.equal(modelEntry(CN, "Qwen/Qwen3.8-27B").limit.context, 262144)
-  assert.equal(modelEntry(CN, "ZhipuAI/GLM-5.2").limit.context, 1048576)
-  // 查不到的仍按 128K，不乱报
-  assert.equal(modelEntry(CN, "early-access/EA-29B-A4B").limit.context, 128000)
-})
-
-test("两个站点各自有一份兜底模型，且都认得自己的 provider id", () => {
-  const cn = fallbackEntries(CN)
-  const ai = fallbackEntries(AI)
-  assert.equal(Object.keys(cn).length, 7)
-  assert.equal(Object.keys(ai).length, 3)
-  for (const m of Object.values(cn)) assert.equal(m.providerID, "modelscope-cn")
-  for (const m of Object.values(ai)) assert.equal(m.providerID, "modelscope-ai")
-})
-
 test("插件导出两个实例，每个都带 config / auth（loader、usage、checkin）/ provider", async () => {
+  _setCatalog(undefined) // 上一条注入的假目录别带到这条：这里要看真 catalog 的兜底
   const tagged = _internal.withSignIn(new Response("x", { status: 401 }), "expired")
   assert.equal(tagged.status, 401)
   assert.equal(tagged.headers.get("x-magpie-sign-in"), "expired")
@@ -276,6 +354,6 @@ test("插件导出两个实例，每个都带 config / auth（loader、usage、c
     await plugin.config(cfg)
     assert.equal(cfg.provider[id].name, name)
     assert.equal(cfg.provider[id].npm, "@ai-sdk/openai-compatible")
-    assert.ok(Object.keys(cfg.provider[id].models).length >= 3)
+    assert.ok(Object.keys(cfg.provider[id].models).length >= 1, `${id} 的兜底是空的`)
   }
 })
