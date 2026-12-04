@@ -443,7 +443,8 @@
             "xhigh",
             "max"
           ],
-          "ctxReal": 983616
+          "ctxReal": 983616,
+          "rate": 1
         },
         "Shanghai_AI_Laboratory/Intern-S1": {
           "name": "Intern S1",
@@ -562,7 +563,8 @@
             "high",
             "xhigh",
             "max"
-          ]
+          ],
+          "rate": 1
         },
         "ZhipuAI/GLM-4.7-Flash": {
           "name": "GLM 4.7 Flash",
