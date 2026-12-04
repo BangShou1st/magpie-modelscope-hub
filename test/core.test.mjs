@@ -73,13 +73,15 @@ test("bucketize 在没有 expire_days 的老数据上靠规则名认当日发放
   assert.equal(b2.longGranted, 60)
 })
 
-test("usageCard 给参与路由的合计窗口：limit 是余额 + 今日已花", () => {
+test("usageCard 的合计窗口是一张钱包：余额多少就写多少", () => {
   const ledger = { ...summarize([row({ total_amount: 250, expire_days: 1 })], DAY) }
   const card = usageCard(100, ledger.earned, 50, ledger, 25)
   const total = card.windows.find((w) => w.name === "合计")
-  assert.equal(total.limit, 150)
-  assert.equal(total.amount, 50)
-  assert.equal(total.used, 33)
+  // 之前这里是「已用 50 / 总额 150」，卡片画成「0 / 150 · 已用 0%」，
+  // 明明有 100 可用却看着像没有。钱包窗口只报余额，不画进度条。
+  assert.equal(total.balance, 100)
+  assert.equal(total.used, undefined)
+  assert.equal(total.limit, undefined)
   assert.equal(card.balance, "100")
   // 今日发放只展示，不参与路由
   const dayWindow = card.windows.find((w) => w.name === "今日发放")

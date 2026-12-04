@@ -143,7 +143,6 @@ export function usageCard(available, earned, spent, ledger, calls) {
   const dayGranted = ledger?.dailyGranted ?? 0
   const dayExpiresAt = ledger?.dailyExpiresAt ?? ""
   const longGranted = ledger?.longGranted ?? 0
-  const longExpiresAt = ledger?.longExpiresAt ?? ""
   const hasDay = dayGranted > 0
   if (!hasDay && available <= 0) {
     card.windows.push(...exhaustedWindow())
@@ -153,9 +152,15 @@ export function usageCard(available, earned, spent, ledger, calls) {
   if (hasDay) {
     const daySpent = Math.max(0, dayGranted - dayLeft)
     const usedPct = Math.min(99, Math.max(0, Math.round((100 * daySpent) / dayGranted)))
+    // 只报「今天这份配额用了多少」。重置时间和过期时间都留给下面的合计：
+    // 一行窗口挂一行提示就够了，两个窗口各挂一遍会让整张卡变成长短句堆叠。
     card.windows.push({
       name: "今日发放",
-      used: available <= 0 ? 100 : usedPct,
+      // 只按「今天这份配额花了多少」算，不看余额：余额归零由合计的
+      // balance: 0 表达，magpie 那边也认「空钱包 = 用完」。用余额去覆盖
+      // used，会让余额接口一次抖动就把进度条从 0% 甩到 100%，卡片上的
+      // 「配速」跟着变成负数。
+      used: usedPct,
       amount: round(daySpent),
       limit: round(dayGranted),
       unit: "魔粒",
@@ -164,27 +169,25 @@ export function usageCard(available, earned, spent, ledger, calls) {
       }${tierText}`,
       span: 86400,
       resetsAt: nextBeijingReset(),
-      ...(dayExpiresAt && dayLeft > 0 ? { runsOutAt: dayExpiresAt, runsOut: round(dayLeft) } : {}),
       aside: true,
     })
   }
   if (longGranted > 0) {
+    // 长期魔粒是钱包，不是配额：写成 balance 才算得对（magpie 会画成
+    // 「100 结余」而不是「0 / 100 · 已用 0%」那种没有意义的进度条）。
     card.windows.push({
       name: "长期魔粒",
-      used: 0,
-      amount: 0,
-      limit: round(longGranted),
+      balance: round(longGranted),
       unit: "魔粒",
       display: `${round(longGranted)} 结余`,
       span: 0,
-      ...(longExpiresAt ? { runsOutAt: longExpiresAt } : {}),
       ...(hasDay ? { aside: true } : {}),
     })
   }
   if (!hasDay) {
     // 没有当日发放可读（账单读不到，或今天只有长期池）：余额就是全部，
-    // 它是钱包不是配额，画成 balance 窗口（"230 魔粒 left"，没有百分比）。
-    if (available > 0) {
+    // 它是一张钱包，不再画一个和上面重复的窗口。
+    if (available > 0 && longGranted <= 0) {
       card.windows.push({
         name: "合计",
         balance: round(available),
@@ -195,20 +198,15 @@ export function usageCard(available, earned, spent, ledger, calls) {
     }
     return card
   }
-  const spentToday = Math.max(0, dayGranted - dayLeft)
-  const totalCap = round(available + spentToday)
-  const totalSpent = round(spentToday)
-  const usedTotal =
-    available <= 0 ? 100 : totalCap > 0 ? Math.min(99, Math.max(0, Math.round((100 * totalSpent) / totalCap))) : 0
+  // 合计是一张钱包：余额是多少就写多少。之前这里塞的是「已用 / 总额」，
+  // 卡片上画成「0 / 300 · 已用 0%」——明明有 300 可用，看着像一分没有。
+  // 路由按余额称重（magpie 的 balance 窗口就是这么用的），归零即停用。
   card.windows.push({
     name: "合计",
-    used: usedTotal,
-    amount: totalSpent,
-    limit: totalCap,
+    balance: round(available),
     unit: "魔粒",
     display: `${round(available)} 可用`,
-    span: 86400,
-    resetsAt: nextBeijingReset(),
+    span: 0,
     ...(dayExpiresAt && dayLeft > 0
       ? { runsOutAt: dayExpiresAt, runsOut: round(Math.min(available, dayLeft)) }
       : {}),

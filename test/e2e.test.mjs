@@ -98,13 +98,13 @@ test("端到端：签到 → 到账 → 用量卡 → 模型列表", async (t) =
   assert.equal(second.outcome, "done")
   assert.equal(second.credit, 200)
 
-  // 用量卡：余额 238，今日发放 200 / 已花 2，合计 limit = 238 + 2
+  // 用量卡：余额 238，今日发放 200 / 已花 2。合计是钱包，只报余额。
   state.calls = 1 // 一次调用，2 魔粒
   const card = await plugin.auth.usage(getAuth)
   assert.equal(card.balance, "238")
   const total = card.windows.find((w) => w.name === "合计")
-  assert.equal(total.limit, 240)
-  assert.equal(total.amount, 2)
+  assert.equal(total.balance, 238)
+  assert.equal(total.used, undefined)
   const day = card.windows.find((w) => w.name === "今日发放")
   assert.equal(day.limit, 200)
   assert.equal(day.aside, true)
