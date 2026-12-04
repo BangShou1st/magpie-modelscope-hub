@@ -1,336 +1,226 @@
 # magpie-modelscope-hub
 
-插件列表里的显示名：**ModelScope Hub**（`package.json` 的 `magpie.name`）。
+魔搭（ModelScope）的 magpie 插件。装一个包，得到两个 provider：
 
-魔搭（ModelScope）的 magpie 插件，两块站点各一套，装一个插件全拿下：
-
-| | 国内站 modelscope.cn | 国际站 modelscope.ai |
+| provider | 站点 | 能做什么 |
 | --- | --- | --- |
-| 模型调用（API-Inference） | ✅ `modelscope-cn` | ✅ `modelscope-ai` |
-| 魔粒用量卡（余额 / 今日发放 / 今日花费 / 逐笔魔粒） | ✅ | ✅ |
-| 每日签到（自动领当日魔粒） | ✅ | ✅ |
-| 账号显示名写回 | ✅ | ✅ |
+| `modelscope-cn` | `modelscope.cn` | 调模型、魔粒用量卡、每日签到 |
+| `modelscope-ai` | `modelscope.ai` | 同上；账号要先在站点绑定阿里云，否则一律 403 |
 
-模型目录、上下文窗口、图片能力、思考档位、魔粒倍率全部来自仓库里的
-`catalog.json`，由 `scripts/sync-catalog.mjs` 探测生成，源码里没有手写表。
-
-> 国际站在 0.2.0 里短暂移除过（那边推理网关要求账号先绑定阿里云，没绑一律
-> 403），0.2.1 又加回来了：绑定之后模型确实能调，`Qwen4-35B-A3B`、`GLM-5.2`
-> 实测都是 200。没绑阿里云的账号会看到 `blocked`——列表里在，但调不动。
-
----
+模型目录、上下文窗口、图片能力、思考档位、魔粒倍率，全部来自仓库根目录的
+`catalog.json`，由 `scripts/sync-catalog.mjs` 探测生成。源码里没有手写的模型表。
 
 ## 安装
 
-从 npm 装（推荐，更新检查走 npm，不占 GitHub 限额）：
-
 ```powershell
-magpie plugin add magpie-modelscope-hub@latest
+magpie plugin add magpie-modelscope-hub@latest     # 从 npm（推荐）
+magpie plugin add github:BangShou1st/magpie-modelscope-hub   # 从仓库
+magpie plugin add "D:\magpie-plugin\magpie-modelscope-hub"    # 本地目录，改源码时
 ```
 
-从 GitHub 装（想看源码提交时用）：
-
-```powershell
-magpie plugin add github:BangShou1st/magpie-modelscope-hub
-```
-
-从本地目录装（改源码时用）：
-
-```powershell
-magpie plugin add "D:\magpie-plugin\magpie-modelscope-hub"
-magpie plugin list          # 应能看到 ModelScope Hub，Provides 两个 provider
-```
-
-卸载：
-
-```powershell
-magpie plugin rm magpie-modelscope-hub
-```
-
-改完源码要重启 magpie（本地目录插件不走 `magpie plugin update`）。
+本地目录装的插件不走 `magpie plugin update`，改完源码重启 magpie 即可。
 
 ## 登录
 
-令牌在各自站点个人中心生成，形如 `ms-…`；**国内站的令牌在国际站无效，反之亦然**。
+令牌在各自站点的个人中心生成，形如 `ms-…`。两个站的令牌互不通用。
 
 ```powershell
-magpie plugin login modelscope-cn   # 国内站
-magpie plugin login modelscope-ai   # 国际站（账号要先在 modelscope.ai 绑定阿里云）
+magpie plugin login modelscope-cn
+magpie plugin login modelscope-ai
 ```
 
-同一个 provider 下可以放多个账号（多把令牌轮询），每个账号的签到、余额各自独立。
+同一个 provider 下可以放多个账号。每个账号的签到和余额各自独立，模型列表共用一份。
 
 ---
 
-## 它怎么工作
+## 模型目录
 
-### 调用
+`provider.models` 每次被调用会问一次厂商的 `/v1/models`，按令牌缓存 30 分钟。
+但这个接口只回 id——上下文多大、收不收图、是不是思考模型、能不能调、一次扣多少
+魔粒，一个都没有。这些全在 `catalog.json` 里。
 
-`auth.loader` 把该账号的请求转发到本站的 API-Inference：
+### catalog.json 的字段从哪来
 
-- 国内站 `https://api-inference.modelscope.cn/v1`
-- 国际站 `https://api-inference.modelscope.ai/v1`
-
-上游答案原样交回，只额外说明它对「登录」意味着什么：
-
-| 状态 | 含义 | 对账号的处理 |
+| 字段 | 怎么测 | 花魔粒 |
 | --- | --- | --- |
-| 401 | 令牌被这一站拒绝 | 标为需要重新登录（`signIn: expired`） |
-| 402 | 魔粒用完 | 丢弃用量缓存，下一张卡立刻按「用完」停用 |
-| 403 | 没有该模型权限 | 不算登录问题 |
-| 429 | 网关限流 | 不算登录问题，退避交给 magpie |
+| `id` 列表 | `GET /v1/models` | 免费 |
+| `modality`（收不收图） | 模型页 `/api/v1/models/<id>` 的 `Data.Tasks` pipeline 标签 + 模型卡 `ACCEPTS_VISION` | 免费 |
+| `ctx`（声明窗口） | 仓库 `config.json` 的 `max_position_embeddings` | 免费 |
+| `ctxReal`（真实上限） | 发一个超长请求，读报错里的 `Range of input length should be [1, 258048]`；被拒的请求不计费 | 免费 |
+| `status`（能不能调） | 一次 `max_tokens: 16` 的 chat | 1–2 魔粒/个 |
+| `reasoning`（是否思考） | 同一次 chat 里有没有 `reasoning_content` / `reasoning_tokens` | 0，复用上面 |
+| `efforts`（档位） | 传 `reasoning_effort: "__probe__"`，网关 400 回 `must be one of: …` | 免费 |
+| `rate`（魔粒倍率） | 最小请求 + 当天账单 `SPEND_CONFIRM` 里 `model_tier` 的 count 差值 | 1 次调用 |
 
-### 模型目录
+### 状态：什么算「下架」
 
-`provider.models` 每列一次就问一次厂商的 `/models`，按令牌缓存 30 分钟。但
-`/v1/models` 只回 id：上下文多大、收不收图、是不是思考模型、能不能调、一次
-扣多少魔粒，一个都没有。
-
-这些字段全部放在仓库根目录的 **`catalog.json`** 里，由 `scripts/sync-catalog.mjs`
-探测量出来，源码里没有第二份手写表。登录前或拉取失败时，兜底列表也只从
-`catalog.json` 里取「确认可调」的那部分：国内站 40 个条目里 18 个能调，国际站
-38 个里 10 个能调，其余被滤掉。
-
-### catalog.json 里每个字段怎么来的
-
-| 字段 | 探测方式 | 花魔粒吗 |
+| status | 含义 | 进兜底列表 |
 | --- | --- | --- |
-| id 列表 | `GET /v1/models` | 免费 |
-| 收不收图（`modality`） | 模型页 `/api/v1/models/<id>` 的 `Data.Tasks` pipeline 标签，配合模型卡的 `ACCEPTS_VISION` | 免费 |
-| 上下文（`ctx`） | 仓库 `config.json` 的 `max_position_embeddings` | 免费 |
-| 真实上限（`ctxReal`） | 发一个超长请求，读报错 `Range of input length should be [1, 258048]`；被拒的请求不计费 | 免费 |
-| 能不能调（`status`） | 一次 `max_tokens: 16` 的 chat | 约 1–2 魔粒/个 |
-| 是不是思考模型（`reasoning`） | 同一次 chat 看 `reasoning_content` / `usage.completion_tokens_details.reasoning_tokens` | 0（复用上面那次） |
-| 档位（`efforts`） | 故意传一个非法的 `reasoning_effort`，网关回 `must be one of: 'none','minimal',…` | 免费（400） |
-| 魔粒倍率（`rate`） | 最小请求 + 当天账单 `SPEND_CONFIRM` 的 `model_tier` 变化 | 1 次调用 |
+| `ok` | 探活通过 | ✅ |
+| `limited` | 429，能用但此刻被限流 | ✅ |
+| `unknown` | 探测没有结论（例如只出图的模型） | ✅ |
+| `blocked` | 401/403、`bind your Alibaba Cloud account`、本账号无权限 | ❌ |
+| `gone` | 404、`does not exist`、`Invalid model id` | ❌ |
+| `unsupported` | `has no provider supported`、`Service route not found` | ❌ |
+| `error` | 探测本身出错，没有结论 | ❌ |
 
-三条反直觉的实测结论，都是踩过的坑：
+`blocked` 单独留一档，是因为它是**账号层**的：换一把令牌、或者给账号绑上阿里云就能
+用。标成下架会让用户换了账号之后仍然看不见这个模型。只有 `gone` 和 `unsupported`
+才是模型侧真的没了。
 
-- **图片能力不能靠「发图试试」判断**。给纯文本的 `XingChen-AGI/Xing4.1-Preview`
-  发一张 32×32 红图，它返回 200 并正常聊天，只是完全没看图——网关不校验、模型
-  也不报错。只有 pipeline 标签和模型卡是可信的。
-- **档位不要从模型卡正则里抠**。网关对非法值的 400 回复里就是该模型的合法枚举，
-  每个模型还不一样：`Qwen3.8-Flash-Next` 是 7 档（没有 `off`），`Qwen4` 是 8 档。
-- **`has no provider supported` 不等于模型不存在**。国内站 40 个条目里 9 个是
-  这句、9 个是令牌没授权（401/403）、2 个 404、1 个 429，真正能调的只有 20 个。
+兜底列表（未登录或 `/v1/models` 拉不到时用的那份）只收 `ok` / `limited` / `unknown`。
+当前规模：国内站 40 个条目、20 个进兜底；国际站 38 个条目、13 个进兜底。
 
-### 怎么更新目录
+### 运行时怎么跟上新模型
+
+`/v1/models` 里出现 catalog 没见过的 id 时，插件当场补两样免费的：模型页的
+pipeline 和仓库的 `config.json`。按 `created` 倒序取最新的 3 个，再各发一次
+`max_tokens: 4` 的 chat 确认能不能调，结果只写在内存里。同一个 id 10 分钟内不重复探。
+
+补不到的一律按纯文本、128K 先列出来，不声明图片能力，也不编档位——将来上线的视觉
+模型仍然能收到图，不会被本地网关先挡掉。
+
+### 手动同步
 
 ```powershell
-npm run sync                     # 两个站，7 天内测过的沿用，只补新的
-npm run sync -- --fresh          # 全部重测（约 40 次调用）
-npm run sync -- --cn --free      # 只拉免费属性，不花魔粒
-node scripts/sync-catalog.mjs --only "Qwen/Qwen4-35B-A3B" --fresh   # 单测一条
+npm run sync                                  # 两站；7 天内测过的沿用，只补新的
+npm run sync -- --fresh                       # 全部重测
+npm run sync -- --free                        # 只拉免费属性，不花魔粒
+npm run sync -- --cn                          # 只扫国内站（--ai 只扫国际站）
+node scripts/sync-catalog.mjs --only "Qwen/Qwen4-35B-A3B" --fresh
 ```
 
-每测完 3 个模型就落盘一次，中途 Ctrl-C 不会白花已经花掉的魔粒。国内站 40 条
-全量大约 5 分钟。
+每测完 3 个模型落盘一次，中途中断不会丢掉已经花掉的魔粒。`ctx <= 131072` 的模型跳过
+实测——config 一直准，而 SQL 类小模型吃十几万字符的探针要跑好几分钟。国内站全量大约
+5 分钟。
 
-目录里没有的新 id 不用等下一次 sync：`provider.models` 拉到未知 id 时只补拉免费
-的两样（pipeline + `config.json`），10 分钟内不重复试，属性按默认值先列出来。
+---
 
-### 图片与多模态
+## 上下文窗口
 
-`/v1/models` 同样给不了「收不收图」。在 magpie 里 `image: false` 不是「不知道」，
-而是**明说「不支持」**：网关会把图片先描述成文字，视觉模型也用不上自家的眼睛。
-所以 `modality` 分三种，sync 时按 pipeline 标签 + 模型卡判定：
+优先级是 **实测 > 仓库声明 > 128K**。
+
+| 模型 | config 声明 | 实测 |
+| --- | --- | --- |
+| `Qwen/Qwen3.5-*` 全系 | 262144 | 258048 |
+| `Qwen/Qwen3.8-*`、`Qwen4-35B-A3B` | 262144 / 1048576 | 983616 |
+| `deepseek-ai/DeepSeek-V4-Pro-0813` | 1048576 | 1000000 |
+| `MiniMax/MiniMax-M1-80k` | 10240000 | 81920（按名字里的 `-80k`） |
+
+差几千无所谓，差一个量级很要命：dsh 按「窗口 − 72K」算压缩阈值，把 1M 的模型报成
+128K，一条 66K 的对话就会「压缩失败、切不过去」。
+
+名字里带 `-80k` 这类尾缀时以名字为准，因为 config 经常填的是外推位置。输出上限没有
+按模型的可靠来源，统一 8192。
+
+## 图片能力
+
+`/v1/models` 给不了这个。在 magpie 里 `image: false` 不是「未知」，而是**明说不支持**，
+网关会先把图片描述成文字，视觉模型也用不上自己的眼睛。所以分三种：
 
 | modality | 依据 | 声明 |
 | --- | --- | --- |
 | `vision` | pipeline `image-text-to-text`，或模型卡写 accepts images | 收图，出文本 |
 | `text` | pipeline `text-generation` | 只说自己是文本模型，不硬写「不收图」 |
-| `image` | pipeline `image-to-image`（Qwen-Image-Edit 两个） | 只收图、只出图；`output.text: false`，magpie 会把它从聊天列表摘掉，只在画图入口出现 |
+| `image` | pipeline `image-to-image` | 只出图；`output.text: false`，从聊天列表摘掉，只在画图入口出现 |
 
-目录里查不到的 id 一律当纯文本，不声明图片能力——将来上的视觉模型仍能收到图，
-不会被本地网关先挡掉。
+**不要用「发张图试试」判断。** 给纯文本的 `XingChen-AGI/Xing4.1-Preview` 发一张
+32×32 红图，它返回 200 并正常聊天，只是完全没看图——网关不校验，模型也不报错。
 
-### 上下文窗口
+## 推理强度
 
-`/v1/models` 不报窗口大小。窗口优先级是 **实测值 > 仓库声明值 > 128K**：
-
-| 模型 | config 声明 | 实测 |
-| --- | --- | --- |
-| `Qwen/Qwen3.5-*` 全系 | 262144 | 258048（预留 4K） |
-| `Qwen/Qwen3.8-*`、`Qwen4-35B-A3B` | 262144 / 1048576 | 983616 |
-| `deepseek-ai/DeepSeek-V4-Pro-0813` | 1048576 | 1000000 |
-| `MiniMax/MiniMax-M1-80k` | 10240000（外推位置） | 81920（按名字） |
-
-差几千不重要，差一个量级很重要：dsh 按「窗口 − 72K」当压缩阈值，把 1M 的模型
-报成 128K，一条 66K 的对话就会「压缩失败、切不过去」。
-
-两条例外：`ctx <= 131072` 的模型不实测（config 一直准，而 SQL 类小模型吃十几万
-字符的探针要跑好几分钟）；名字里带 `-80k` 这类写法时以名字为准，因为 config
-往往填的是外推位置。
-
-输出上限没有按模型的可靠来源，统一 8192。
-
-### 推理强度
-
-`/v1/models` 给不了「是不是思考模型」「支持哪几档」。两个都只信实测：
-
-- `reasoning`：那次探活 chat 的响应里出现 `reasoning_content`，或 usage 里
-  `reasoning_tokens > 0`
-- `efforts`：传 `reasoning_effort: "__probe__"`，网关 400 回
-  `'reasoning_effort' must be one of: 'none', 'off', …`，照单全收
+`reasoning` 和 `efforts` 都只信实测。档位是从网关的 400 里读出来的：传一个不存在的
+值，它会把该模型的合法枚举原样列出来。每个模型还不一样——`Qwen3.8-Flash-Next` 是 7 档
+（没有 `off`），`Qwen4` 是 8 档，`Qwen3.5` 系是 6 档。
 
 档位用 OpenCode 的写法 `{ <档位>: { reasoningEffort: <档位> } }`，由
-`@ai-sdk/openai-compatible` 发成请求体的 `reasoning_effort`。没有枚举、模型卡也
-没写的 id 一律不猜：`variants` 留空、`reasoning` 不写 true。一个填了档位但上游
-不认的变体，会让用户选「high」而实际仍是默认档——比没有更糟。
+`@ai-sdk/openai-compatible` 发成 `reasoning_effort`。没有枚举、模型卡也没写的 id 不猜：
+`variants` 留空、`reasoning` 不写 true。填了上游不认的档位，用户选「high」实际还是
+默认档——比没有更糟。
 
-国内站 20 个可用模型里，9 个标了思考，8 个有档位。
+## 魔粒倍率
 
-### 每个模型消耗多少魔粒（倍率）
+官方只给三档价：轻量 0.5、主流 1、旗舰 2 魔粒/次，但没有「哪个模型属于哪档」的接口。
+模型详情里没有价格字段，页面上那句「预计消耗魔粒」是前端算的。
 
-官方只给三档价：轻量 0.5、主流 1、旗舰 2 魔粒/次，但**没有「哪个模型属于哪档」
-的接口**。`/v1/models` 只回 id；模型详情 API 里没有价格、`magicube` 或 `tier`
-字段；模型页上那句「预计消耗魔粒」是前端算的。所以这张表也是实测出来的：
+所以这张表也是测出来的：打一次 `max_tokens: 1` 的最小请求，读当天账单，看哪个
+`model_tier` 的 `count` 加了 1，`total_amount / count` 就是单价。
 
-1. 对每个模型打一次 `max_tokens: 1` 的最小请求
-2. 读当天账单，看 `SPEND_CONFIRM` 里哪个 `model_tier` 的 `count` 加了 1
-3. 加的 `total_amount / count` 就是单价
+没测到（401、`unsupported`）的模型不给 `rate`，新上架还没测的也不显示倍率——不是免费。
+magpie 的选择器会把它画成 `2×` 这样的小标签。
 
-2026-11-19 对国内站逐个测过（`_probe/rate-sweep.mjs`），结果写在 `catalog.json`
-的 `rate` 字段里，交给 magpie：
+## 逐笔魔粒
 
-| 单价 | 模型 |
+厂商不提供逐笔归因：响应里只有 token 用量，账单只按 (天, 档位) 聚合。但按次计费、
+单价已知，所以插件把这一笔的魔粒补进响应的 `usage.credit`，magpie 的账本本来就收这个
+字段，GUI 的用量页和 `magpie usage --csv` 的 `credits` 列都能逐条看到。
+
+- 非流式：直接改响应 JSON 的 `usage`
+- 流式：补 `stream_options.include_usage`，改最后那块 usage
+- 只写 2xx；没测过单价的模型留空，不猜
+
+## 用量卡
+
+- **今日发放**：今日到账 / 今日已花，带 `resetsAt`
+- **长期魔粒**：钱包窗口（`balance`），不画进度条
+- **合计**：`balance` 钱包窗口，参与路由；余额归零时停用到下一个北京时间 00:35，签到到账后自动恢复
+- **过期提示**：只挂在合计的 `runsOutAt` 上，不重复堆叠
+
+余额和当日账单各按自己的时钟刷新；两次读之间用插件亲眼看见的调用做估算，每笔按旗舰档
+2 魔粒算，只会高估消耗——最坏是提前问一次厂商，不会「以为还有、实际见底」。
+
+## 签到
+
+ModelScope 没有签到接口。`GET /api/v1/users/login/info` 本身就是一次网页登录，服务端
+把它算作当天签到并发放（`daily_active` 200 + 绑定阿里云 50），一天一次。流程是：
+
+1. 先读当日账单 —— 已有发放行 → `done`
+2. 没有 → 用网页会话 `Cookie: m_session_id=<token>` 碰一次 `login/info`
+3. 再读账单核对 → 有新增发放行 → `claimed`，带上到账魔粒数
+4. 账本读得到但今天没有发放行 → `inactive`
+5. 账本压根读不到 → `failed`，宿主半小时后重试
+
+签到节奏由 magpie 调度（每个账号每个北京日一次），插件不加节流，也不处理验证码。
+
+## 账号名
+
+`api` 类型的登录只有一把 key，magpie 默认显示成 `API key …a1b2`。读到站点用户名后用
+`client.auth.set` 写回。优先 `/openapi/v1/users/me`（Bearer，无副作用），它答不出时才
+碰 `login/info`——那个接口会顺带签到，不能当普通查询用。
+
+## 环境变量
+
+站点地址可以盖掉，测试或自建网关时用：
+
+| 变量 | 作用 |
 | --- | --- |
-| 0.5 魔粒/次 | `nex-agi/Nex-N2.5-mini` |
-| 1 魔粒/次 | `MiniMax/MiniMax-M1-80k`、`mistralai/Mistral-Large-Instruct-2407`、`nex-agi/Nex-N2.5-Pro`、`opencompass/CompassJudger-1-32B-Instruct`、`Qwen/Qwen3.5-122B-A10B`、`Qwen/Qwen3.5-27B`、`Qwen/Qwen3.5-35B-A3B`、`Qwen/Qwen3.8-27B`、`Qwen/Qwen3.8-Flash-Next`、`Shanghai_AI_Laboratory/Intern-S2-Preview`、`XGenerationLab/XiYanSQL-QwenCoder-32B-2412 / 2504` |
-| 2 魔粒/次 | `deepseek-ai/DeepSeek-V4-Pro-0813`、`deepseek-ai/DeepSeek-V4.1-Flash-1017`、`Qwen/Qwen3.5-397B-A17B`、`ZhipuAI/GLM-5.2` |
-
-返回「has no provider supported」或 401 的模型测不到，就不给 `rate`——没数不猜。
-新上架、还没测过的模型也不显示倍率，不是「免费」。
-
-magpie 的模型选择器会把它画成 `2×` 这样的小标签，和 WorkBuddy 的 `credits`
-倍率是同一个字段（`internal/plugin/providers.go` 的 `Rate`）。
-
-### 一次请求花了多少魔粒？
-
-逐笔归因厂商仍然不给：响应里只有 token 用量，账单只有按 (天, 档位) 聚合的
-`SPEND_CONFIRM` 行。但按次计费、单价已知，所以插件自己把这一笔的魔粒补进响应的
-`usage.credit`——magpie 的用量账本本来就收这个字段（WorkBuddy 的 `credit` 同一个
-位置，`internal/usage/ledger.go`）：
-
-- 非流式：直接改写响应 JSON 的 `usage`
-- 流式：给请求补 `stream_options.include_usage`，再改最后那块 usage
-- 只写 2xx：4xx/5xx 不扣魔粒；没实测过单价的模型留空，不猜
-
-这样 `magpie usage --csv` 的 `credits` 列、GUI 的用量页都能逐条看到
-「这一笔 2 魔粒」，并按模型汇总。2026-11-19 实测：网关走 `Qwen/Qwen3.8-27B`
-一条记 `credits=1`，走 `DeepSeek-V4.1-Flash-1017` 记 `credits=2`。
-
-这张卡上的「今天花了 5 魔粒 · 3 次（旗舰 2×2、标准 1×1）」仍来自厂商账单，
-是实际扣款；逐条 credits 是按单价算的，两者对得上，但并发取消的请求可能只出现在
-账单里、没有逐条记录。
-
-### 用量卡
-
-两个锚点各按自己的时钟刷新，两次读之间用插件亲眼看见的调用做估算：
-
-- 余额：每 30 分钟读一次；估算花掉锚点的 80%，或剩不到 4 魔粒（两次旗舰调用）时提前读
-- 当日账单：翻日时读；估算把当日发放花完时读，但最多 5 分钟一次
-
-估算每笔按旗舰档 2 魔粒算，只会高估消耗、不会高估余额 —— 最坏是提前问一次厂商，
-不会出现「以为还有、实际已见底」把账号误停到第二天。
-
-卡片三行：
-
-- **今日发放**（`aside`，只展示）：今日到账 / 已花
-- **长期魔粒**（`aside`，只展示）：expire_days > 1 的一次性奖励
-- **合计**（参与路由）：`limit = 余额 + 今日已花`，即这笔钱真实的总额；余额归零时
-  `used:100` + 下一个北京时间 00:35 的 `resetsAt`，magpie 停用到那时，签到到账后自动恢复
-
-余额没有可分母的配额时（账单读不到、或今天只有长期池），画成钱包窗口
-（`balance`，无百分比），路由按余额称重。
-
-### 签到
-
-ModelScope 没有签到接口。`GET /api/v1/users/login/info` 本身就是一次网页登录，
-服务端把它算作当天签到并发放（`daily_active` 200 + 绑定阿里云 50），一天一次。
-所以流程是：
-
-1. 先读当日账单 —— 已有发放行 → `done`（不是虚假的 `claimed`）
-2. 没有 → 用网页会话（`Cookie: m_session_id=<token>`）碰一次 `login/info`
-3. 再读账单核对 → 有新增发放行 → `claimed`（带上到账魔粒数）
-4. 账本读得到但今天没有发放行 → `inactive`（"登录已触达，但今天没有到账记录"）
-5. 账本压根读不到 → `failed`（宿主半小时后重试）
-
-magpie 自己按「每个账号每个北京日一次、失败半小时后重问」调度，插件不加节流，
-也不处理验证码（遇到风控 403 会说清楚，不会假称签到成功）。
-
-### 账号名
-
-`api` 类型的登录只有一把 key，magpie 默认显示成 `API key …a1b2`。读到站点用户名
-后用 `client.auth.set` 写回账号：优先官方 `/openapi/v1/users/me`（Bearer，无副作用），
-它答不出时才碰 `login/info`（那个接口会顺带签到，不能当普通查询用）。
-
----
-
-## 与上游插件的差别
-
-| | msmoli | ms-ai | 本插件 |
-| --- | --- | --- | --- |
-| 国内站调用模型 | ❌（说聊天交给内置 `modelscope` 预设） | ❌ | ✅ |
-| 国际站调用模型 | ❌ | ✅ | ✅ |
-| 国内站签到 / 余额 | ✅ | ❌ | ✅ |
-| 国际站签到 / 余额 | ✅ | ✅ | ✅ |
-| 签到时段窗口（默认 08:30–10:00 才领） | ✅ 配置文件可调 | ❌ | ❌ 交给 magpie 的 CheckinAt |
-| 连签天数 streak | ✅ | ❌ | ❌ |
-| 模型属性（窗口 / 图片 / 档位 / 倍率） | ❌ | ❌ | ✅ 由 `catalog.json` 提供 |
-
-脱敏那套（令牌回声、代理页面、乱码截断等）本插件没有搬：它服务的是「卡片和
-日志里不出现令牌」。本插件的报错只带 HTTP 状态和厂商消息，不拼 token 原文，
-所以那套机器在这里没有用武之地。
-
-## 选项
-
-没有插件级开关。站点地址与 API 地址可以用环境变量盖掉（测试或自建网关）：
-
-| 环境变量 | 作用 |
-| --- | --- |
-| `MODELSCOPE_CN_API_BASE` | 国内站 API-Inference 地址 |
-| `MODELSCOPE_CN_SITE_URL` | 国内站网页接口地址 |
-| `MODELSCOPE_AI_API_BASE` | 国际站 API-Inference 地址 |
-| `MODELSCOPE_AI_SITE_URL` | 国际站网页接口地址 |
+| `MODELSCOPE_CN_API_BASE` | 国内站 API-Inference |
+| `MODELSCOPE_CN_SITE_URL` | 国内站网页接口 |
+| `MODELSCOPE_AI_API_BASE` | 国际站 API-Inference |
+| `MODELSCOPE_AI_SITE_URL` | 国际站网页接口 |
 
 ## 测试
 
 ```powershell
-cd D:\magpie-plugin\magpie-modelscope-hub
 node --test
 ```
 
-28 个用例：26 个单元（北京时间换算、账单汇总与额度分桶、用量卡三种形态、目录状态
-映射、窗口优先级、档位顺序、倍率只认国内站、兜底只收可调、两个 provider 的钩子
-形状）+ 1 个目录完整性检查（仓库里那份 `catalog.json` 每条都有状态、窗口、能力，
-不会因为改坏了 JSON 让插件静默降级）+ 2 个端到端
-（起一个本地假站点，跑通「签到 → 到账 → 用量卡 → 模型列表」和「401 标记过期」
-两条链路，不联外网、不碰真令牌）。
+28 个用例。单元测试覆盖北京时间换算、账单汇总与分桶、用量卡三种形态、状态映射、窗口
+优先级、档位顺序、兜底筛选和两个 provider 的钩子形状；另有 1 个 catalog 完整性检查，
+以及 2 个端到端（本地假站点，跑通签到→到账→用量卡→模型列表，和 401 标记过期）。
 
-## 从上游插件切换过来
-
-`magpie-plugin-msmoli` 可以与本插件并存，但两边都会去签同一个账号：
-
-```powershell
-magpie plugin rm magpie-plugin-msmoli     # 或先留着，等新插件登录验证完再删
-magpie plugin login modelscope-cn         # 用同一把 ms- 令牌登一次
-```
-
-本插件的账号和上游不共享：`plugin-auth.json` 里的登录按 provider id 存，
-`msmoli` 的登录不会自动变成 `modelscope-cn` 的。令牌是同一个，重新登一次即可。
-
-## 故障排查
+## 排错
 
 | 现象 | 原因 |
 | --- | --- |
-| 卡片只有「合计 230 可用」，没有今日发放 | 账单读不到（403 风控 / 网络），余额是好的 |
-| 签到报「被魔搭风控拒绝（HTTP 403）」 | 站点风控；`failed` 会半小时后重试，别频繁手动点 |
-| 模型列表比预期少 | `catalog.json` 缺失或没同步过：跑一次 `npm run sync` |
-| 某个模型点了报 401/403 | 这把令牌没被授权（`catalog.json` 里标 `blocked`），换账号或重扫一遍 |
+| 模型列表比预期少 | `catalog.json` 缺失或太久没同步，跑一次 `npm run sync` |
+| 某个模型点了 401/403 | 这把令牌没被授权，`catalog.json` 里是 `blocked`；换账号或重扫 |
+| 卡片只有「合计」，没有今日发放 | 账单读不到（风控或网络），余额是好的 |
+| 签到报「被魔搭风控拒绝（HTTP 403）」 | 站点风控；`failed` 半小时后重试，别频繁手动点 |
+| 国际站整站 403 | 账号没绑阿里云，去 `modelscope.ai/my/settings/account` 绑一下 |
 
 ## 不做的事
 
 - 不自动注册账号、不绕过验证码、不破解风控
 - 不读取或修改其他插件的凭据
-- 不把 `/v1/models` 的条目当成「一定能调用」的证明（40 个条目里 20 个调不动，就是实测出来的反例）
+- 不把 `/v1/models` 里的条目当成「一定能调用」——40 个条目里 20 个调不动，就是实测出来的反例
