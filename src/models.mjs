@@ -266,7 +266,9 @@ async function enrich(profile, id, token) {
           patch.rate = measured.rate
           patch.rateTier = measured.tier
         }
-        const efforts = menu ?? (readme ? effortsFrom(readme) : [])
+        const efforts = probe.reasoning
+          ? (menu ?? (readme ? effortsFrom(readme) : []))
+          : []
         if (efforts.length) patch.efforts = efforts
       }
     }

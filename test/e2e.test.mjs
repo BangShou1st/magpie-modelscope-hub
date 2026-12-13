@@ -66,6 +66,15 @@ function makeSite() {
         },
       })
     }
+    if (url.pathname === "/api/v1/models/test/model-c") {
+      return send({
+        Code: 200,
+        Data: {
+          Tasks: [{ Name: "text-generation" }],
+          ReadMeContent: "supports `reasoning_effort`: `low`, `high`",
+        },
+      })
+    }
     if (url.pathname === "/chat/completions") {
       let raw = ""
       req.on("data", (chunk) => { raw += chunk })
@@ -76,6 +85,10 @@ function makeSite() {
           return send({ error: { message: "reasoning_effort must be one of: 'low', 'high'" } }, 400)
         }
         state.calls++
+        // model-c 的模型卡写了档位，但探活没有 reasoning_content：不该画档位
+        if (body.model === "test/model-c") {
+          return send({ choices: [{ message: { content: "ok" } }] })
+        }
         return send({
           choices: [{ message: { content: "ok", reasoning_content: "think" } }],
           usage: { completion_tokens_details: { reasoning_tokens: 2 } },
@@ -85,7 +98,12 @@ function makeSite() {
     }
     if (url.pathname === "/models") {
       state.modelsHits = (state.modelsHits ?? 0) + 1
-      return send({ data: [{ id: "test/model-a", created: 1780000000 }] })
+      return send({
+        data: [
+          { id: "test/model-a", created: 1780000000 },
+          { id: "test/model-c", created: 1770000000 },
+        ],
+      })
     }
     send({ Code: 404, Message: "not found" }, 404)
   })
@@ -157,6 +175,10 @@ test("端到端：签到 → 到账 → 用量卡 → 模型列表", async (t) =
   assert.equal(models["test/model-a"].rate, 2)
   assert.equal(models["test/model-a"].capabilities.reasoning, true)
   assert.deepEqual(Object.keys(models["test/model-a"].variants), ["low", "high"])
+  // 模型卡写了档位、但探活没有 reasoning_content：不能画档位
+  assert.ok(models["test/model-c"])
+  assert.equal(models["test/model-c"].capabilities.reasoning, false)
+  assert.deepEqual(models["test/model-c"].variants, {})
   assert.equal(state.modelsHits, 1)
 
   // 第二次列模型走缓存，不该再打厂商
