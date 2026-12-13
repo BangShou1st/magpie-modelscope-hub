@@ -9,6 +9,8 @@ import { CN } from "../src/sites.mjs"
 import { beijingDay } from "../src/net.mjs"
 import { _internal } from "../index.mjs"
 
+process.env.MAGPIE_MODELSCOPE_LEARNED = "off"
+
 const DAY = beijingDay()
 const TOKEN = "ms-testtoken-0123456789"
 
@@ -42,10 +44,47 @@ function makeSite() {
     if (url.pathname === "/openapi/v1/magicubes/transactions") {
       const records = []
       if (state.checkedIn) records.push(earnRow())
-      records.push({ type: "SPEND_CONFIRM", gmt_created: DAY, total_amount: 2 * state.calls, count: state.calls })
+      records.push({
+        type: "SPEND_CONFIRM",
+        rule_key: "api_inference",
+        gmt_created: DAY,
+        model_tier: "standard",
+        total_amount: 2 * state.calls,
+        count: state.calls,
+      })
       return send({ Code: 200, Data: { records } })
     }
+    if (url.pathname === "/api/v1/models/test/model-a/repo") {
+      return send({ max_position_embeddings: 262144 })
+    }
+    if (url.pathname === "/api/v1/models/test/model-a") {
+      return send({
+        Code: 200,
+        Data: {
+          Tasks: [{ Name: "text-generation" }],
+          ReadMeContent: "supports `reasoning_effort`: `low`, `high`",
+        },
+      })
+    }
+    if (url.pathname === "/chat/completions") {
+      let raw = ""
+      req.on("data", (chunk) => { raw += chunk })
+      req.on("end", () => {
+        let body = {}
+        try { body = JSON.parse(raw) } catch {}
+        if (body.reasoning_effort === "__probe__") {
+          return send({ error: { message: "reasoning_effort must be one of: 'low', 'high'" } }, 400)
+        }
+        state.calls++
+        return send({
+          choices: [{ message: { content: "ok", reasoning_content: "think" } }],
+          usage: { completion_tokens_details: { reasoning_tokens: 2 } },
+        })
+      })
+      return
+    }
     if (url.pathname === "/models") {
+      state.modelsHits = (state.modelsHits ?? 0) + 1
       return send({ data: [{ id: "test/model-a", created: 1780000000 }] })
     }
     send({ Code: 404, Message: "not found" }, 404)
@@ -113,6 +152,16 @@ test("端到端：签到 → 到账 → 用量卡 → 模型列表", async (t) =
   const models = await plugin.provider.models({ models: {} }, { auth: { type: "api", key: TOKEN } })
   assert.ok(models["test/model-a"])
   assert.equal(models["test/model-a"].providerID, "modelscope-cn")
+  // 新模型现场补探：窗口、倍率、思考档位都该自动带上
+  assert.equal(models["test/model-a"].limit.context, 262144)
+  assert.equal(models["test/model-a"].rate, 2)
+  assert.equal(models["test/model-a"].capabilities.reasoning, true)
+  assert.deepEqual(Object.keys(models["test/model-a"].variants), ["low", "high"])
+  assert.equal(state.modelsHits, 1)
+
+  // 第二次列模型走缓存，不该再打厂商
+  await plugin.provider.models({ models: {} }, { auth: { type: "api", key: TOKEN } })
+  assert.equal(state.modelsHits, 1)
 })
 
 test("端到端：令牌被拒时，签到和用量都把账号标成需要重新登录", async (t) => {

@@ -636,7 +636,10 @@
             "xhigh",
             "max"
           ],
-          "ctxReal": 1000000
+          "ctxReal": 1000000,
+          "rate": 2,
+          "rateTier": "ultra",
+          "rateChecked": "2026-12-13"
         },
         "deepseek-ai/DeepSeek-V4.1-Flash": {
           "name": "DeepSeek V4.1 Flash",
@@ -670,7 +673,10 @@
             "xhigh",
             "max"
           ],
-          "ctxReal": 1048576
+          "ctxReal": 1048576,
+          "rate": 2,
+          "rateTier": "ultra",
+          "rateChecked": "2026-12-13"
         },
         "early-access/EA-29B-A4B": {
           "name": "EA 29B A4B",
@@ -770,7 +776,10 @@
           "status": "ok",
           "reasoning": false,
           "note": "",
-          "checked": "2026-12-04"
+          "checked": "2026-12-04",
+          "rate": 1,
+          "rateTier": "standard",
+          "rateChecked": "2026-12-13"
         },
         "OpenGVLab/InternVL3_5-241B-A28B": {
           "name": "InternVL3 5 241B A28B",
@@ -924,7 +933,10 @@
             "high",
             "xhigh"
           ],
-          "ctxReal": 258048
+          "ctxReal": 258048,
+          "rate": 1,
+          "rateTier": "standard",
+          "rateChecked": "2026-12-13"
         },
         "Qwen/Qwen3.5-27B": {
           "name": "Qwen3.5 27B",
@@ -945,7 +957,10 @@
             "high",
             "xhigh"
           ],
-          "ctxReal": 258048
+          "ctxReal": 258048,
+          "rate": 1,
+          "rateTier": "standard",
+          "rateChecked": "2026-12-13"
         },
         "Qwen/Qwen3.5-35B-A3B": {
           "name": "Qwen3.5 35B A3B",
@@ -966,7 +981,10 @@
             "high",
             "xhigh"
           ],
-          "ctxReal": 258048
+          "ctxReal": 258048,
+          "rate": 1,
+          "rateTier": "standard",
+          "rateChecked": "2026-12-13"
         },
         "Qwen/Qwen3.5-397B-A17B": {
           "name": "Qwen3.5 397B A17B",
@@ -1009,7 +1027,10 @@
             "xhigh",
             "max"
           ],
-          "ctxReal": 983616
+          "ctxReal": 983616,
+          "rate": 1,
+          "rateTier": "standard",
+          "rateChecked": "2026-12-13"
         },
         "Qwen/Qwen4-35B-A3B": {
           "name": "Qwen4 35B A3B",
@@ -1112,9 +1133,13 @@
             "xhigh",
             "max"
           ],
-          "ctxReal": 1048576
+          "ctxReal": 1048576,
+          "rate": 2,
+          "rateTier": "ultra",
+          "rateChecked": "2026-12-13"
         }
       }
     }
-  }
+  },
+  "ratesUpdated": "2026-12-13"
 }

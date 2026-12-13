@@ -5,9 +5,10 @@
 // provider supported"、8 个要求单独授权、2 个根本没上架、3 个 403、1 个网关
 // 映射错了模型），而当时四张手写表还把这些 id 全当 active。
 //
-// 所以这些是数据，不是代码：scripts/sync-catalog.mjs 量一次写出
-// catalog.json，这个模块只负责查。查不到的 id 一律不猜 —— 默认 128K、
-// 纯文本、不标思考，交给 models.mjs 那点免费补探，或者下一次 sync。
+// 所以这些是数据，不是代码：scripts/sync-catalog.mjs 量窗口/状态/档位，
+// scripts/measure-rates.mjs 量倍率，运行时对新模型再补探一次；结果写进
+// catalog.json 或 learned 缓存。这个模块只负责查。查不到的 id 一律不猜 ——
+// 默认 128K、纯文本、不标思考，交给 models.mjs 那点免费补探。
 
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -24,7 +25,7 @@ const CATALOG_PATH = fileURLToPath(new URL("../catalog.json", import.meta.url))
 //     "reasoning": true,
 //     "efforts": ["low", "high", "xhigh", "off"],
 //     "status": "ok",                // ok | limited | denied | gone | unsupported | unknown
-//     "rate": 2,                     // 魔粒/次，实测；没测过就没有这个键
+//     "rate": 2,                     // 魔粒/次，sync 或运行时实测；没测过就没有这个键
 //     "checked": "2026-12-04"
 //   }
 let cache

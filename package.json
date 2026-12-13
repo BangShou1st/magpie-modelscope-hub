@@ -1,6 +1,6 @@
 {
   "name": "magpie-modelscope-hub",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "魔搭 ModelScope 合一插件：国内站与国际站各自提供模型调用、魔粒用量卡和每日签到",
   "type": "module",
   "main": "./index.mjs",
@@ -18,7 +18,9 @@
   "scripts": {
     "test": "node --test",
     "sync": "node scripts/sync-catalog.mjs",
-    "sync:free": "node scripts/sync-catalog.mjs --free"
+    "sync:free": "node scripts/sync-catalog.mjs --free",
+    "rate": "node scripts/measure-rates.mjs",
+    "rate:all": "node scripts/measure-rates.mjs --all"
   },
   "keywords": [
     "magpie",

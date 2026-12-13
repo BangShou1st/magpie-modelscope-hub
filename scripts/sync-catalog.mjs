@@ -25,6 +25,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { AI, CN } from "../src/sites.mjs"
 import { displayName } from "../src/catalog.mjs"
+import { effortsFrom, effortsFromError } from "../src/efforts.mjs"
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const UA = "magpie-modelscope-hub-sync"
@@ -144,26 +145,7 @@ function modalityFrom(pipeline, readme) {
   return "text"
 }
 
-// 模型卡里写的档位。只在 reasoning_effort 附近 1500 字里找 —— Qwen4 的档位
-// 列表从 "supports ... reasoning_effort" 到 "- off" 跨了六七百字，窗口开小
-// 会把 off 漏掉。文档没写的不算：猜出来的档位上游会当未知字段忽略，用户选了
-// high 实际还是默认档，比没有更糟。
-const EFFORT_ORDER = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"]
-
-function effortsFrom(readme) {
-  const found = new Set()
-  const marks = [...readme.matchAll(/reasoning_effort/gi)].map((m) => m.index)
-  if (!marks.length) return []
-  for (const at of marks) {
-    const near = readme.slice(at, at + 1500)
-    for (const hit of near.matchAll(/[`"'](off|none|minimal|low|medium|high|xhigh|max)[`"']/gi)) {
-      found.add(hit[1].toLowerCase())
-    }
-  }
-  // 固定从弱到强排，别让文档里出现的先后决定选择器的顺序。
-  return EFFORT_ORDER.filter((e) => found.has(e))
-}
-
+// 模型卡里写的档位由 src/efforts.mjs 解析（运行时 enrich 也用同一份规则）。
 // 网关对非法的 reasoning_effort 会直接回一份合法枚举，而且是每个模型各自的
 // schema，比从模型卡里正则可可靠得多：
 //   Qwen3.8-Flash-Next → none/minimal/low/medium/high/xhigh/max（没有 off）
@@ -172,11 +154,8 @@ function effortsFrom(readme) {
 async function effortMenu(profile, token, id) {
   const probe = await chat(profile, token, id, { max_tokens: 8, reasoning_effort: "__probe__" })
   if (probe.status !== 400) return null
-  const seg = probe.error.match(/must be one of:([^"]+)/)
-  if (!seg) return null
-  const found = new Set()
-  for (const hit of seg[1].matchAll(/'([a-z]+)'/g)) found.add(hit[1])
-  return EFFORT_ORDER.filter((e) => found.has(e))
+  const found = effortsFromError(probe.error)
+  return found.length ? found : null
 }
 
 // 名字里写死窗口的（MiniMax-M1-80k），config 往往是外推位置，名字更可信。

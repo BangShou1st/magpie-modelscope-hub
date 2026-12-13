@@ -1,12 +1,20 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 
 import { CN } from "../src/sites.mjs"
 import { beijingDay, bucketize, nextBeijingReset, summarize, vendorTime } from "../src/net.mjs"
 import { usageCard } from "../src/usage.mjs"
 import { fallbackEntries, modelEntry } from "../src/models.mjs"
 import { _setCatalog, displayName, entryOf, loadCatalog, rateOf, statusFromValue } from "../src/catalog.mjs"
+import { _resetLearned, _setLearnedPath, applyLearned, rememberLearned } from "../src/learned.mjs"
+import { rateFromTiers } from "../src/rates.mjs"
+import { effortsFrom, effortsFromError } from "../src/efforts.mjs"
 import { ModelScopeAiPlugin, ModelScopeCnPlugin, _internal } from "../index.mjs"
+
+process.env.MAGPIE_MODELSCOPE_LEARNED = "off"
 
 const DAY = "2026-11-18"
 
@@ -243,6 +251,58 @@ test("魔粒倍率只认国内站、只写实测过的", () => {
   // 魔粒倍率只对国内站有意义，别的 provider id 一律不给
   useCatalog({ "a/two": { rate: 2 } }, "modelscope-ai")
   assert.equal(rateOf({ id: "modelscope-ai" }, "a/two"), undefined)
+})
+
+test("rateFromTiers 只在一个档位变化时给单价", () => {
+  const before = {
+    standard: { count: 10, amount: 10 },
+    ultra: { count: 2, amount: 4 },
+  }
+  assert.deepEqual(
+    rateFromTiers(before, { standard: { count: 11, amount: 11 }, ultra: { count: 2, amount: 4 } }),
+    { tier: "standard", rate: 1, count: 1, amount: 1 },
+  )
+  // 两个档位一起动：可能有别的模型并发调用，归因不了就不猜
+  assert.equal(
+    rateFromTiers(before, { standard: { count: 11, amount: 11 }, ultra: { count: 3, amount: 6 } }),
+    null,
+  )
+  // 没有变化
+  assert.equal(rateFromTiers(before, before), null)
+})
+
+test("effortsFrom 从模型卡里按固定顺序读档位", () => {
+  assert.deepEqual(effortsFrom("supports `reasoning_effort`: `high`, `off`, `low`"), ["off", "low", "high"])
+  assert.deepEqual(effortsFrom("no effort here"), [])
+})
+
+test("effortsFromError 读网关 400 的档位枚举，顺序固定", () => {
+  assert.deepEqual(
+    effortsFromError("reasoning_effort must be one of: 'high', 'none', 'off', 'low'"),
+    ["off", "none", "low", "high"],
+  )
+  assert.deepEqual(effortsFromError("some other 400"), [])
+})
+
+test("learned 缓存只补 catalog 的空字段，不覆盖 sync 的结论", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ms-learned-"))
+  t.after(() => {
+    _resetLearned()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  _setLearnedPath(path.join(dir, "learned.json"))
+  rememberLearned("modelscope-cn", "new/one", { status: "ok", ctx: 262144, rate: 1, checked: "2026-12-13" })
+  rememberLearned("modelscope-cn", "old/one", { ctx: 999, rate: 2 })
+
+  const catalog = {
+    sites: { "modelscope-cn": { models: { "old/one": { status: "ok", ctx: 128000 } } } },
+  }
+  applyLearned(catalog)
+  const models = catalog.sites["modelscope-cn"].models
+  assert.equal(models["new/one"].ctx, 262144)
+  assert.equal(models["new/one"].rate, 1)
+  assert.equal(models["old/one"].ctx, 128000) // catalog 的声明窗口优先
+  assert.equal(models["old/one"].rate, 2) // 缺的字段由 learned 补
 })
 
 test("兜底列表只收可调的，死模型不进选择器", () => {

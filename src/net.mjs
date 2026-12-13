@@ -148,6 +148,46 @@ export async function dailyEarnings(profile, token, day, signal) {
   }
 }
 
+// 只读当天 api_inference 的档位聚合，给运行时测倍率用：一页就够。
+// 读不到返回 null，不抛 —— 测不到倍率不该挡列模型。
+export async function ledgerTiers(profile, token, signal) {
+  const read = async (auth) => {
+    const payload = await siteGet(
+      profile,
+      `${PATHS.txns}?page=1&page_size=${LEDGER_PAGE}`,
+      token,
+      "魔粒账单查询",
+      auth,
+      signal ?? AbortSignal.timeout(5000),
+    )
+    const data = envelopeData(payload)
+    const rows = Array.isArray(data.records) ? data.records : []
+    const day = beijingDay()
+    const tiers = {}
+    for (const r of rows) {
+      if (String(r?.gmt_created || "") !== day) continue
+      const type = String(r?.type || "").toUpperCase()
+      if (type !== "SPEND_CONFIRM" && type !== "SPEND") continue
+      if (String(r?.rule_key || "") !== "api_inference") continue
+      const tier = String(r?.model_tier || "unknown")
+      if (!tiers[tier]) tiers[tier] = { amount: 0, count: 0 }
+      tiers[tier].amount += Number(r?.total_amount) || 0
+      tiers[tier].count += Number(r?.count) || 0
+    }
+    return tiers
+  }
+  try {
+    return await read("bearer")
+  } catch (err) {
+    if (err?.signIn === "expired") throw err
+    try {
+      return await read("cookie")
+    } catch {
+      return null
+    }
+  }
+}
+
 // 把当天的行合成卡片需要的几个数：签到发了多少（credit）、今天一共发了多少
 // （earned，含活动奖励）、今天花了多少（spent）、今天用了多少次（calls），
 // 以及按 expire_days 拆出来的“今日额度/长期额度”两个桶。
