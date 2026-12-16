@@ -1,0 +1,112 @@
+name: 问题反馈（Bug）
+description: 插件功能异常、报错，或行为不符合预期
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!IMPORTANT]
+        > 发帖前先对照一下 [README 的「排错」](https://github.com/BangShou1st/magpie-modelscope-hub#排错)，下面几条是已知现象，不是插件 bug：
+        > - 国际站整站 403 → 账号没绑阿里云，去 `modelscope.ai/my/settings/account` 绑定即可
+        > - 模型列表比预期少 → `catalog.json` 缺失或太久没同步，跑一次 `npm run sync`
+        > - 签到报「被魔搭风控拒绝（HTTP 403）」→ 站点侧风控，`failed` 半小时后自动重试，别频繁手动点
+        >
+        > **请勿粘贴令牌（`ms-…`）、Cookie、`Authorization` 请求头或带账号信息的截图**；日志里有的话请先打码。
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: 涉及的 provider
+      options:
+        - modelscope-cn（国内站 modelscope.cn）
+        - modelscope-ai（国际站 modelscope.ai）
+        - 两个站都有
+        - 不确定
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出问题的环节
+      options:
+        - 安装 / 加载 / 更新插件
+        - 登录 / 账号 / 账号名
+        - 模型列表 / 获取模型 / 新模型探测
+        - 对话调用 / 报错 / 逐笔魔粒
+        - 用量卡 / 余额 / 今日发放
+        - 每日签到
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: 插件版本
+      description: 在 npm 页面、Magpie 插件列表或 `package.json` 里可以看到
+      placeholder: 例如 0.2.5
+    validations:
+      required: true
+
+  - type: input
+    id: magpie-version
+    attributes:
+      label: Magpie 版本与操作系统
+      placeholder: 例如 Magpie x.y.z，Windows 11
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 现象描述
+      description: 实际看到了什么；贴报错原文比转述更有用
+      placeholder: 例如：点「重新获取模型」后，xxx 没有出现在列表里
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 按顺序写清楚做了什么、点了哪里，能稳定复现最好
+      value: |
+        1. 
+        2. 
+        3. 
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+      placeholder: 你原本以为会发生什么
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 报错原文 / 截图
+      description: 终端输出、Magpie 日志或截图（可直接拖进来）。提交前确认已去掉令牌、Cookie、Authorization 等敏感信息
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 已对照 README 的「排错」一节，确认不是里面列出的已知现象
+          required: true
+        - label: 已搜索现有 Issue，没有找到相同问题
+          required: true
+        - label: 已在最新版本上确认问题仍然存在（npm 上的 latest，或本地目录安装后重启过 Magpie）
+          required: true
+        - label: 内容中不包含我的令牌、Cookie 或其他凭据
+          required: true

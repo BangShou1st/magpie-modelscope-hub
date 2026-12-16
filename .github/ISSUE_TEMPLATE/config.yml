@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📖 README：安装、登录、模型目录与排错
+    url: https://github.com/BangShou1st/magpie-modelscope-hub#readme
+    about: 使用说明和已知现象都写在这里
+  - name: 📦 npm：确认是不是最新版本
+    url: https://www.npmjs.com/package/magpie-modelscope-hub
+    about: 发帖前先看一眼 npm 上的 latest 版本
+  - name: 📜 Releases：更新记录
+    url: https://github.com/BangShou1st/magpie-modelscope-hub/releases
+    about: 看看你要提的问题是不是已经在某个版本里修好

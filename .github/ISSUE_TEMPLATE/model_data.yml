@@ -1,0 +1,96 @@
+name: 模型数据问题
+description: catalog.json 中的模型信息不对或缺失：窗口、图片能力、档位、倍率、状态
+title: "[模型数据] "
+labels:
+  - model-data
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!TIP]
+        > 模型数据来自两处：仓库根目录的 `catalog.json`（由 `npm run sync` / `npm run rate` 探测生成）和本机 `learned.json`（你点「获取模型」时自动探测后落盘）。
+        > 发帖前先试一次 **「重新获取模型」**，或本地跑 `npm run sync` / `npm run rate`，确认不是旧数据。
+        >
+        > **请勿粘贴令牌（`ms-…`）、Cookie 或账单页面里的账号信息**，截图请先打码。
+
+  - type: input
+    id: model-id
+    attributes:
+      label: 模型 ID
+      description: 站点上的完整 id，大小写和斜杠要一致
+      placeholder: 例如 Qwen/Qwen4-35B-A3B
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: 站点
+      options:
+        - 国内站 modelscope.cn（modelscope-cn）
+        - 国际站 modelscope.ai（modelscope-ai）
+        - 两个站都有
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 哪项信息有问题
+      options:
+        - 上下文窗口（ctx / ctxReal）
+        - 图片 / 多模态能力（modality）
+        - 是否思考 / 思考档位（reasoning / efforts）
+        - 魔粒倍率（rate）
+        - "可用状态（status：ok / limited / blocked / gone / unsupported / error）"
+        - 模型没被收录 / 已下架还留着
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 现在是什么值 / 实际表现
+      description: 插件或 catalog.json 里当前写的值，以及你观察到的现象
+      placeholder: 例如：catalog.json 里 ctx 是 131072，但实际发 200K 的请求能成功
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 判断依据 / 证据
+      description: 账单页、模型卡、网关报错原文、`/v1/models` 返回等。尽量贴原文；截图可直接拖进来
+      placeholder: "例如网关报错里的 Range of input length should be [1, 258048]"
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: 插件版本
+      placeholder: 例如 0.2.5
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充说明
+      description: 是否跑过 `npm run sync` / `npm run rate`、`learned.json` 里有没有这个模型的记录等
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 已点过「重新获取模型」或跑过 npm run sync，问题依然存在
+          required: true
+        - label: 已搜索现有 Issue，没有找到相同问题
+          required: true
+        - label: 内容中不包含我的令牌、Cookie、账号信息或其他凭据
+          required: true
