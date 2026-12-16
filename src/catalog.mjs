@@ -6,9 +6,9 @@
 // 映射错了模型），而当时四张手写表还把这些 id 全当 active。
 //
 // 所以这些是数据，不是代码：scripts/sync-catalog.mjs 量窗口/状态/档位，
-// scripts/measure-rates.mjs 量倍率，运行时对新模型再补探一次；结果写进
-// catalog.json 或 learned 缓存。这个模块只负责查。查不到的 id 一律不猜 ——
-// 默认 128K、纯文本、不标思考，交给 models.mjs 那点免费补探。
+// scripts/measure-rates.mjs 量倍率；运行时只在用户点「获取模型」时对新模型
+// 探测一次，结果永久写进 learned 缓存。这个模块只负责查。查不到的 id 一律
+// 不猜 —— 默认 128K、纯文本、不标思考，交给 learned 里测到的字段补。
 
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -29,6 +29,18 @@ const CATALOG_PATH = fileURLToPath(new URL("../catalog.json", import.meta.url))
 //     "checked": "2026-12-04"
 //   }
 let cache
+let listedBySite = new Map()
+
+// 记下 catalog.json 里原本就有的 id。applyLearned / remember 会往内存
+// catalog 里补运行时学到的模型，这些不算「catalog 已有的」，不能靠
+// entryOf 有没有返回来判断。
+function snapshotListed(cat) {
+  listedBySite = new Map()
+  for (const [siteId, site] of Object.entries(cat?.sites ?? {})) {
+    const models = site?.models
+    if (models && typeof models === "object") listedBySite.set(siteId, new Set(Object.keys(models)))
+  }
+}
 
 export function loadCatalog() {
   if (cache) return cache
@@ -38,7 +50,13 @@ export function loadCatalog() {
     // 目录文件缺失或被改坏不该让插件起不来：当作空目录，所有模型按默认值列。
     cache = { sites: {} }
   }
+  snapshotListed(cache)
   return cache
+}
+
+export function listedInCatalog(providerId, id) {
+  loadCatalog()
+  return listedBySite.get(providerId)?.has(String(id || "")) ?? false
 }
 
 export function catalogUpdated() {
@@ -53,15 +71,15 @@ export function entryOf(providerId, id) {
   return siteModels(providerId)[String(id || "")]
 }
 
-// 运行时补探（models.mjs 对目录里没有的新 id 拉到的免费属性）写回内存，
-// 同一进程内不再重复拉。不落盘：免费属性一变就该重新拉，落盘反而容易过期。
+// 写回内存 catalog（测试与同进程即时可见用）。永久事实都落在 learned.json，
+// 这里不加 checked 之类的日期字段，也没有任何过期逻辑。
 export function remember(providerId, id, patch) {
   const cat = loadCatalog()
   cat.sites ??= {}
   cat.sites[providerId] ??= { models: {} }
   cat.sites[providerId].models ??= {}
   const old = cat.sites[providerId].models[id] ?? {}
-  cat.sites[providerId].models[id] = { ...old, ...patch, checked: old.checked ?? "" }
+  cat.sites[providerId].models[id] = { ...old, ...patch }
   return cat.sites[providerId].models[id]
 }
 
@@ -101,6 +119,7 @@ export function isListedDead(providerId, id) {
 // 测试用：换一份目录，别去动仓库里那份真数据。
 export function _setCatalog(next) {
   cache = next
+  snapshotListed(next)
 }
 
 // 魔粒倍率只写实测过的。国际站还没有人测过（那边按 USD 计价，字段对不上），

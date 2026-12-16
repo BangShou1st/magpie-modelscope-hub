@@ -1,26 +1,29 @@
 // 模型列表。
 //
-// provider.models 钩子每次列 provider 时被问一次（magpie 用该 provider 的
-// 第一个账号身份来问），所以缓存按 token 存在，2 分钟内不重复打 /models。
-// 登录前或不登录时，返回 catalog 里那些确认可调的 —— 不再是一份手写兜底。
+// provider.models 每次被 Magpie 询问时都现拉一次免费的 /v1/models（不缓存、
+// 不过期），再合并 catalog.json + learned.json。自动列模型（启动、定时刷新、
+// 保存供应商等）永远不花魔粒：不发 chat、不探档位、不轮询账单。
+//
+// 只有用户主动点「获取模型 / 重新获取模型」时，Magpie 才会给钩子传
+// refresh: true。这时对 catalog 里没有、且从未真正测过（learned 里没有
+// testedAt）的模型并发做一次探测：
+//   - 两个免费 GET：模型页 pipeline、仓库 config.json 的声明窗口
+//   - 一次 max_tokens: 4 的最小 chat（1–2 魔粒），判断能不能调、是不是思考模型
+//   - 只有 HTTP 200 才算测到，立刻写入 testedAt；之后永久不再测
+//   - 同一笔 chat 前后读账单算出倍率（免费 GET）
+//   - 思考模型再发一次非法 reasoning_effort 的 400 请求拿档位枚举（不扣费）
+//   - 超时/断网/401/429/400/5xx 没真正测到，不写标记，下次手动获取再试
+//
+// 不设「每次最多测几个」的上限：一次点击把所有未测新模型全部发起。每个
+// 完成一个就落盘一个；Magpie 20 秒等待过后剩下的仍在插件进程里跑完，下次
+// 列模型自动带上，用户不需要再点。
 //
 // 钩子返回的必须是「完整的 OpenCode 模型形态」：magpie 原样接收钩子的条目，
 // 精简声明会被读成不支持推理、不支持工具、不能看图。
-//
-// 模型知识都从 catalog.json 读（见 src/catalog.mjs）。目录里出现 catalog
-// 没见过的 id 时，这里补探三样：免费的那半（模型页的 pipeline 标签、仓库
-// config.json 的声明窗口，两个 GET），一次最小 chat（能不能调、是不是思考
-// 模型），复用这次 chat 的前后账单差（一次扣多少魔粒），再对思考模型发一次
-// 非法 reasoning_effort 拿网关的档位枚举（400，不计费；模型卡兜底）。每个
-// 新 id 花 1–2 魔粒，但比让用户点进去吃 401 强；结果同时写 catalog 内存和
-// learned 缓存，重启不丢。
-//
-// 补探只做最新的几个：magpie 给 models 钩子的预算是 20 秒（pluginListWait），
-// 一次上架一批模型时不能把选择器拖到转圈，剩下的留给下一次列模型。
 
 import { PATHS, TIMEOUT_MS, UA, apiBase, siteBase } from "./sites.mjs"
-import { beijingDay, expiredError, ledgerTiers } from "./net.mjs"
-import { applyLearned, rememberLearned } from "./learned.mjs"
+import { expiredError, ledgerTiers } from "./net.mjs"
+import { applyLearned, isTested, rememberLearned } from "./learned.mjs"
 import { RATE_POLLS, RATE_POLL_MS, rateFromTiers } from "./rates.mjs"
 import { effortsFrom, effortsFromError } from "./efforts.mjs"
 import {
@@ -29,38 +32,24 @@ import {
   effortsOf,
   entryOf,
   isListedDead,
+  listedInCatalog,
   loadCatalog,
   modalityOf,
   rateOf,
-  remember,
   siteModels,
   statusFromValue,
 } from "./catalog.mjs"
 
-// 只缓存原始 /v1/models 列表，2 分钟内不重复打厂商；最终条目每次从
-// catalog + learned 重建，这样运行时补探的窗口/倍率/档位下一次列模型
-// 就能看到，不会被一份旧的成品列表挡住。
-const MODELS_TTL_MS = 2 * 60 * 1000
-const STATE_MAX = 256
-const modelsCache = new Map()
-
-// 补探：最多几个、每个多久。一次上架一批模型时不能把 20 秒预算吃光，
-// 剩下的留给下一次列模型（结果会写进 catalog 内存和 learned 缓存）。
-const ENRICH_MAX = 3
 const ENRICH_TIMEOUT_MS = 5000
-const ENRICH_RETRY_MS = 10 * 60 * 1000
 const RATE_BUDGET_MS = 4500
-const enrichTried = new Map()
 
-function rememberList(key, rows) {
-  modelsCache.set(key, { at: Date.now(), rows })
-  while (modelsCache.size > STATE_MAX) modelsCache.delete(modelsCache.keys().next().value)
-  return rows
-}
+// 正在探测的模型（provider + id）。用户连点「获取模型」时不重复发起 chat，
+// 而是等同一次探测结束。
+const inflight = new Map()
 
+// 测试用：清掉进行中探测的记录（现在没有模型列表缓存了，名字保留兼容）。
 export function resetModelsCache() {
-  modelsCache.clear()
-  enrichTried.clear()
+  inflight.clear()
 }
 
 function releaseDate(created) {
@@ -114,7 +103,7 @@ export function modelEntry(profile, id, created) {
       interleaved: false,
     },
     release_date: releaseDate(created),
-    // 推理强度：sync 或运行时从网关 400 枚举里读出来的，模型卡只兜底。
+    // 推理强度：sync 或手动探测从网关 400 枚举里读出来的，模型卡只兜底。
     // 空对象表示「这个模型没有分档」，不是「还没做」。
     variants: Object.fromEntries(efforts.map((e) => [e, { reasoningEffort: e }])),
     // 魔粒倍率：调一次扣多少魔粒，只写实测过的。magpie 的模型选择器会把它
@@ -190,34 +179,14 @@ async function probeAlive(profile, id, token, extra = {}) {
   }
 }
 
-// 目录里的新 id：两个免费的 GET，加一次最小 chat。失败就沉默 —— 目录照列，
-// 属性按默认值，下次列模型再试（十分钟内不重复试同一个）。
-async function enrich(profile, id, token) {
-  const now = Date.now()
-  const tried = enrichTried.get(id)
-  if (tried && now - tried < ENRICH_RETRY_MS) return
-  enrichTried.set(id, now)
-  while (enrichTried.size > STATE_MAX) enrichTried.delete(enrichTried.keys().next().value)
-
-  // 已知 ok、只是没倍率：别再跑一遍 meta/config/status，免得一次临时 400
-  // 把目录里确认可调的模型标死；只补一次 chat + 账单。
-  const known = entryOf(profile.id, id)
-  const fromLearned = known?.__learned instanceof Set ? known.__learned : null
-  const staleStatus = fromLearned?.has("status") &&
-    (() => {
-      const age = daysSince(known.checked)
-      return age === null || age >= 7
-    })()
-  if (!staleStatus && known?.status === "ok" && known.modality !== "image" && typeof known.rate !== "number") {
-    await measureRate(profile, id, token)
-    return
-  }
-
+// 对一个从未测过的模型做一次完整探测。只有 chat 返回 200 才落 testedAt；
+// 之后读账单/拿档位都是免费的，失败也只是少两个字段，不会重测。
+async function probeNewModel(profile, id, token) {
   const base = siteBase(profile)
   const [meta, config, before] = await Promise.allSettled([
     getJson(`${base}/api/v1/models/${id}`),
     getJson(`${base}/api/v1/models/${id}/repo?Revision=master&FilePath=config.json`),
-    token ? ledgerTiers(profile, token, AbortSignal.timeout(3000)) : Promise.resolve(null),
+    ledgerTiers(profile, token, AbortSignal.timeout(3000)),
   ])
 
   const patch = {}
@@ -246,57 +215,35 @@ async function enrich(profile, id, token) {
       c?.language_config?.max_position_embeddings
     if (typeof n === "number" && n > 0) patch.ctx = n
   }
-  if (token) {
-    const probe = await probeAlive(profile, id, token)
-    if (probe) {
-      const probeFields = { ...probe }
-      delete probeFields.error
-      Object.assign(patch, probeFields)
-      if (probe.status === "ok") {
-        // 这次探活本来就扣了 1–2 魔粒；前后读两次账单，把单价一起读出来。
-        // 账单是 (天, 档位) 聚合的，只有一个档位变化才归因，否则不猜。
-        patch.rateTried = now
-        const rateTask = before.status === "fulfilled" && before.value
-          ? pollRate(profile, token, before.value)
-          : null
-        // 档位与账单轮询并行，别把 20 秒预算串行吃掉。
-        const menuTask = probe.reasoning ? effortMenu(profile, id, token) : null
-        const [measured, menu] = await Promise.all([rateTask, menuTask])
-        if (measured) {
-          patch.rate = measured.rate
-          patch.rateTier = measured.tier
-        }
-        const efforts = probe.reasoning
-          ? (menu ?? (readme ? effortsFrom(readme) : []))
-          : []
-        if (efforts.length) patch.efforts = efforts
-      }
-    }
-  }
-  patch.checked = beijingDay()
-  if (Object.keys(patch).length) {
-    remember(profile.id, id, patch)
-    rememberLearned(profile.id, id, patch)
-  }
-}
 
-// 只补倍率：不动 status/窗口/档位。一次 chat + 账单轮询；读不到账单就
-// 不花这次 chat，直接留到下一个小时。
-async function measureRate(profile, id, token) {
-  const patch = { rateTried: Date.now() }
-  const before = await ledgerTiers(profile, token, AbortSignal.timeout(3000)).catch(() => null)
-  if (before) {
-    const probe = await probeAlive(profile, id, token)
-    if (probe?.status === "ok") {
-      const measured = await pollRate(profile, token, before)
-      if (measured) {
-        patch.rate = measured.rate
-        patch.rateTier = measured.tier
-      }
-    }
-  }
-  remember(profile.id, id, patch)
+  const probe = await probeAlive(profile, id, token)
+  if (!probe || probe.status !== "ok") return
+
+  // 真正测到了（这次 chat 已扣魔粒）：先落盘永久标记，后面免费步骤即使
+  // 失败或进程退出，这个模型也算测过，不会再花第二次。
+  patch.status = "ok"
+  patch.reasoning = probe.reasoning
+  patch.testedAt = Date.now()
   rememberLearned(profile.id, id, patch)
+
+  // 同一笔 chat 的前后账单差算倍率；思考模型并行探档位枚举。
+  const rateTask =
+    before.status === "fulfilled" && before.value
+      ? pollRate(profile, token, before.value)
+      : null
+  const menuTask = probe.reasoning ? effortMenu(profile, id, token) : null
+  const [measured, menu] = await Promise.all([rateTask, menuTask])
+
+  const extra = {}
+  if (measured) {
+    extra.rate = measured.rate
+    extra.rateTier = measured.tier
+  }
+  const efforts = probe.reasoning
+    ? (menu ?? (readme ? effortsFrom(readme) : []))
+    : []
+  if (efforts.length) extra.efforts = efforts
+  if (Object.keys(extra).length) rememberLearned(profile.id, id, extra)
 }
 
 // 对思考模型发一个非法的 reasoning_effort，网关回 400 + 合法枚举。
@@ -324,76 +271,54 @@ async function pollRate(profile, token, before) {
   return null
 }
 
-function daysSince(date) {
-  const raw = String(date || "").trim()
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null
-  const then = Date.parse(`${raw}T00:00:00Z`)
-  const today = Date.parse(`${beijingDay()}T00:00:00Z`)
-  return Number.isFinite(then) ? Math.floor((today - then) / 86400e3) : null
+// 这次手动获取模型要测哪些：catalog 原文件里没有、learned 里也没有 testedAt。
+function untestedIds(profileId, rows) {
+  return rows.filter((m) => !listedInCatalog(profileId, m.id) && !isTested(profileId, m.id))
 }
 
-// 什么时候该重新探一个 id：
-//   - catalog 里没有，或没有 status
-//   - status 是 learned 填的，但已经超过 7 天（运行时结论会过期）
-//   - status=ok、不是画图、但还没有倍率，且距离上次测倍率超过 1 小时
-function needsProbe(providerId, id) {
-  const entry = entryOf(providerId, id)
-  if (!entry || !entry.status) return true
-  const fromLearned = entry.__learned instanceof Set ? entry.__learned : null
-  if (fromLearned?.has("status")) {
-    const age = daysSince(entry.checked)
-    if (age === null || age >= 7) return true
-  }
-  if (
-    entry.status === "ok" &&
-    entry.modality !== "image" &&
-    typeof entry.rate !== "number"
-  ) {
-    const tried = Number(entry.rateTried) || 0
-    if (!tried || Date.now() - tried > 60 * 60 * 1000) return true
-  }
-  return false
-}
-
-export async function modelsFor(profile, providerModels, auth, signal) {
+export async function modelsFor(profile, providerModels, auth, signal, opts = {}) {
   applyLearned(loadCatalog())
   const fallback = providerModels && Object.keys(providerModels).length ? providerModels : fallbackEntries(profile)
   const key = auth?.type === "api" ? String(auth.key || "").trim() : ""
   if (!key) return fallback
 
   let rows
-  const hit = modelsCache.get(key)
-  if (hit && Date.now() - hit.at < MODELS_TTL_MS) {
-    rows = hit.rows
-  } else {
-    try {
-      const res = await fetch(`${apiBase(profile)}${PATHS.models}`, {
-        headers: { authorization: `Bearer ${key}`, "user-agent": "magpie-modelscope-hub" },
-        signal: signal ?? AbortSignal.timeout(TIMEOUT_MS),
-      })
-      if (res.status === 401) throw expiredError(profile, "模型列表", res.status)
-      // 403 是这把令牌没有列目录的权限，不是登录失效：退回兜底列表。
-      if (!res.ok) return fallback
-      const body = await res.json()
-      const data = body?.data ?? body?.Data
-      if (!Array.isArray(data) || data.length === 0) return fallback
-      rows = data.filter((m) => typeof m?.id === "string" && m.id).map((m) => ({ id: m.id, created: m.created }))
-      if (!rows.length) return fallback
+  try {
+    const res = await fetch(`${apiBase(profile)}${PATHS.models}`, {
+      headers: { authorization: `Bearer ${key}`, "user-agent": "magpie-modelscope-hub" },
+      signal: signal ?? AbortSignal.timeout(TIMEOUT_MS),
+    })
+    if (res.status === 401) throw expiredError(profile, "模型列表", res.status)
+    // 403 是这把令牌没有列目录的权限，不是登录失效：退回兜底列表。
+    if (!res.ok) return fallback
+    const body = await res.json()
+    const data = body?.data ?? body?.Data
+    if (!Array.isArray(data) || data.length === 0) return fallback
+    rows = data.filter((m) => typeof m?.id === "string" && m.id).map((m) => ({ id: m.id, created: m.created }))
+    if (!rows.length) return fallback
+  } catch (err) {
+    if (err?.signIn === "expired") throw err
+    return fallback
+  }
 
-      // 新上架的排前面；已经试过的排后面，避免同一批里前 3 个失败时
-      // 后面的模型永远轮不到。
-      const unknown = rows
-        .filter((m) => needsProbe(profile.id, m.id))
-        .sort((a, b) => {
-          const tried = (enrichTried.get(a.id) ?? 0) - (enrichTried.get(b.id) ?? 0)
-          return tried || (b.created ?? 0) - (a.created ?? 0)
-        })
-        .slice(0, ENRICH_MAX)
-      if (unknown.length) await Promise.all(unknown.map((m) => enrich(profile, m.id, key)))
-      rememberList(key, rows)
-    } catch (err) {
-      if (err?.signIn === "expired") throw err
-      return fallback
+  if (opts?.refresh === true) {
+    const pending = []
+    for (const m of untestedIds(profile.id, rows)) {
+      const k = `${profile.id}\u0000${m.id}`
+      let job = inflight.get(k)
+      if (!job) {
+        job = probeNewModel(profile, m.id, key)
+          .catch(() => {})
+          .finally(() => {
+            if (inflight.get(k) === job) inflight.delete(k)
+          })
+        inflight.set(k, job)
+      }
+      pending.push(job)
+    }
+    if (pending.length) {
+      await Promise.allSettled(pending)
+      applyLearned(loadCatalog())
     }
   }
 

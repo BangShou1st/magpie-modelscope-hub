@@ -82,7 +82,8 @@ function makePlugin(profile) {
 
       provider: {
         id: profile.id,
-        models: (given, { auth, signal } = {}) => modelsFor(profile, given?.models, auth, signal),
+        models: (given, { auth, signal, refresh } = {}) =>
+          modelsFor(profile, given?.models, auth, signal, { refresh: refresh === true }),
       },
     }
   }

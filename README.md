@@ -9,7 +9,8 @@
 
 模型目录、上下文窗口、图片能力、思考档位、魔粒倍率，全部来自仓库根目录的
 `catalog.json`，由 `scripts/sync-catalog.mjs` + `scripts/measure-rates.mjs` 探测生成；
-运行时遇到新模型还会现场补探一次，结果写进 `learned.json`。源码里没有手写的模型表。
+用户主动点「获取模型 / 重新获取模型」时，插件会对没见过的新模型探测一次，结果永久
+写进 `learned.json`。源码里没有手写的模型表。
 
 ## 安装
 
@@ -36,7 +37,7 @@ magpie plugin login modelscope-ai
 
 ## 模型目录
 
-`provider.models` 每次被调用会问一次厂商的 `/v1/models`，按令牌缓存 2 分钟。
+`provider.models` 每次被调用都会现问一次厂商的 `/v1/models`（不做缓存，没有过期）。
 但这个接口只回 id——上下文多大、收不收图、是不是思考模型、能不能调、一次扣多少
 魔粒，一个都没有。这些全在 `catalog.json` 里。
 
@@ -72,21 +73,31 @@ magpie plugin login modelscope-ai
 兜底列表（未登录或 `/v1/models` 拉不到时用的那份）只收 `ok` / `limited` / `unknown`。
 当前规模：国内站 40 个条目、20 个进兜底；国际站 38 个条目、13 个进兜底。
 
-### 运行时怎么跟上新模型
+### 用户点「获取模型」时才探测
 
-`/v1/models` 里出现 catalog 没见过的 id（或 learned 里的状态已经超过 7 天）时，
-插件当场补探：模型页的 pipeline、仓库的 `config.json` 窗口（两个免费 GET），一次
-`max_tokens: 4` 的 chat 确认能不能调/是不是思考模型，再用这次 chat 前后的账单差
-读出倍率；思考模型的档位再发一次非法 `reasoning_effort` 拿网关的枚举（400，不计费），
-模型卡只当兜底。按 `created` 倒序取最新的 3 个，同一个 id 10 分钟内不重复探。
+平时自动列模型（启动、定时刷新、保存供应商等）只拉免费的 `/v1/models` 再合并
+`catalog.json` + `learned.json`，**不发 chat、不探档位、不轮询账单，0 魔粒**。
 
-catalog 里已经 `ok`、只是没有倍率的模型，也会每小时补一次“只测倍率”的探活：
-打一次最小 chat、读账单差，不动 status / 窗口 / 档位——避免一次临时 400 把确认
-可调的模型标死。
+只有用户在 Magpie 里点「获取模型 / 重新获取模型」（宿主传 `refresh: true`）时，
+对 catalog 里没有、且 `learned.json` 里没有 `testedAt` 的模型做一次探测：
 
-补出来的字段同时写进程内 catalog 和 `%LOCALAPPDATA%\magpie-modelscope-hub\learned.json`
-（可用 `MAGPIE_MODELSCOPE_LEARNED` 改路径，设成 `off` 关闭）。重启后自动合并，
-catalog 已有的字段优先，学到的只补空。补不到的一律按纯文本、128K 先列出来，
+- 模型页的 pipeline、仓库的 `config.json` 窗口（两个免费 GET）；
+- 一次 `max_tokens: 4` 的 chat（1–2 魔粒），确认能不能调、是不是思考模型；
+- 只有这次 chat 返回 HTTP 200 才把 `testedAt` 和结果永久写进 `learned.json`；
+  超时、断网、401/429/400/5xx 不算测过，下次手动获取模型还会再试；
+- 同一笔 chat 前后读账单算出倍率（免费 GET）；
+- 思考模型再发一次非法 `reasoning_effort` 拿网关的 400 枚举（不扣费），模型卡只当兜底。
+
+**每个模型只测一次**：写过 `testedAt` 后，无论之后再点多少次「获取模型」都不会重测；
+catalog 里已有的模型永远不在运行时探。没有任何过期、定时重试或冷却时间。
+
+一次点击会并发探测所有未测的新模型，不设每次几个的上限；完成一个立刻落盘一个。
+即使超过 Magpie 约 20 秒的等待，剩余探测也会在插件进程里继续跑完，下次列模型自动
+带上，用户不需要再点一次。
+
+补出来的字段写进 `%LOCALAPPDATA%\magpie-modelscope-hub\learned.json`
+（可用 `MAGPIE_MODELSCOPE_LEARNED` 改路径，设成 `off` 关闭落盘）。重启后自动合并，
+catalog 已有的字段优先，学到的只补空。没测到的一律按纯文本、128K 先列出来，
 不声明图片能力，也不编档位——将来上线的视觉模型仍然能收到图，不会被本地网关
 先挡掉。
 

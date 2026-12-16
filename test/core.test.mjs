@@ -8,8 +8,8 @@ import { CN } from "../src/sites.mjs"
 import { beijingDay, bucketize, nextBeijingReset, summarize, vendorTime } from "../src/net.mjs"
 import { usageCard } from "../src/usage.mjs"
 import { fallbackEntries, modelEntry } from "../src/models.mjs"
-import { _setCatalog, displayName, entryOf, loadCatalog, rateOf, statusFromValue } from "../src/catalog.mjs"
-import { _resetLearned, _setLearnedPath, applyLearned, rememberLearned } from "../src/learned.mjs"
+import { _setCatalog, displayName, entryOf, listedInCatalog, loadCatalog, rateOf, statusFromValue } from "../src/catalog.mjs"
+import { _resetLearned, _setLearnedPath, applyLearned, isTested, loadLearned, rememberLearned } from "../src/learned.mjs"
 import { rateFromTiers } from "../src/rates.mjs"
 import { effortsFrom, effortsFromError } from "../src/efforts.mjs"
 import { ModelScopeAiPlugin, ModelScopeCnPlugin, _internal } from "../index.mjs"
@@ -291,7 +291,7 @@ test("learned 缓存只补 catalog 的空字段，不覆盖 sync 的结论", (t)
     fs.rmSync(dir, { recursive: true, force: true })
   })
   _setLearnedPath(path.join(dir, "learned.json"))
-  rememberLearned("modelscope-cn", "new/one", { status: "ok", ctx: 262144, rate: 1, checked: "2026-12-13" })
+  rememberLearned("modelscope-cn", "new/one", { status: "ok", ctx: 262144, rate: 1, testedAt: 123 })
   rememberLearned("modelscope-cn", "old/one", { ctx: 999, rate: 2 })
 
   const catalog = {
@@ -303,6 +303,57 @@ test("learned 缓存只补 catalog 的空字段，不覆盖 sync 的结论", (t)
   assert.equal(models["new/one"].rate, 1)
   assert.equal(models["old/one"].ctx, 128000) // catalog 的声明窗口优先
   assert.equal(models["old/one"].rate, 2) // 缺的字段由 learned 补
+  assert.equal(isTested("modelscope-cn", "new/one"), true)
+  assert.equal(isTested("modelscope-cn", "old/one"), false)
+})
+
+test("learned 老数据迁移：只有真正测到过的才补永久标记，计时字段全部丢掉", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ms-learned-legacy-"))
+  const file = path.join(dir, "learned.json")
+  fs.writeFileSync(file, JSON.stringify({
+    sites: {
+      "modelscope-cn": {
+        models: {
+          "new/ok": { status: "ok", rate: 1, rateTried: 111, checked: "2026-12-15" },
+          "new/limited": { status: "limited", checked: "2026-12-16" },
+          "new/rate-only": { rateTried: 222 },
+          "new/tested": { status: "ok", testedAt: 333 },
+        },
+      },
+    },
+  }))
+  t.after(() => {
+    _resetLearned()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  _setLearnedPath(file)
+  const loaded = loadLearned()
+  const models = loaded.sites["modelscope-cn"].models
+  assert.equal(isTested("modelscope-cn", "new/ok"), true)
+  assert.equal(isTested("modelscope-cn", "new/tested"), true)
+  // 429 和只写了 rateTried 的旧记录没真正测到，不算测过，也不保留过期字段
+  assert.equal(isTested("modelscope-cn", "new/limited"), false)
+  assert.equal(isTested("modelscope-cn", "new/rate-only"), false)
+  assert.equal(models["new/limited"], undefined)
+  assert.equal(models["new/rate-only"], undefined)
+  for (const patch of Object.values(models)) {
+    assert.equal("rateTried" in patch, false)
+    assert.equal("checked" in patch, false)
+  }
+})
+
+test("listedInCatalog 只认 catalog.json 原本的 id，learned 补进来的不算", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ms-learned-listed-"))
+  t.after(() => {
+    _resetLearned()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  _setLearnedPath(path.join(dir, "learned.json"))
+  useCatalog({ "a/in": { status: "ok" } })
+  rememberLearned("modelscope-cn", "a/new", { status: "ok", testedAt: 123 })
+  applyLearned(loadCatalog())
+  assert.equal(listedInCatalog("modelscope-cn", "a/in"), true)
+  assert.equal(listedInCatalog("modelscope-cn", "a/new"), false)
 })
 
 test("兜底列表只收可调的，死模型不进选择器", () => {
