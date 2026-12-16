@@ -60,23 +60,84 @@ function releaseDate(created) {
 
 const idKey = (value) => String(value || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
 
-// Magpie 的模型 chip 会在 name 里不包含 id（忽略大小写和符号）时，于名字后面
-// 再补一段灰色的原始 id（rawId）。把厂商前缀并进名字里，让 id 的字符都包含在
-// name 中，就不会再在后面冒出 "deepseek-ai/DeepSeek-V4.1-Flash-1214" 这一串。
-function modelName(id, knownName) {
-  const base = knownName || displayName(id)
-  if (!base || idKey(base).includes(idKey(id))) return base
+// Magpie 的模型 chip 会在 name 里不包含模型 id（忽略大小写和符号）时，于名字
+// 后面再补一段灰色的原始 id（rawId）。魔搭上游 id 都带厂商路径（如
+// "deepseek-ai/DeepSeek-V4.1-Flash-1214"），把它直接当 Magpie 的模型 id 既
+// 会让名字里不得不塞厂商名，也会在名字后补出整串原始 id。
+//
+// 所以给 Magpie 的公开 id 只取最后一段（"DeepSeek-V4.1-Flash-1214"），
+// 显示名只留模型名；上游真正要的完整 id 放在 api.id 里，Magpie 发请求前会
+// 用 apiId 把 body 里的 model 换回原始 id。catalog / learned 仍按原始 id 存。
+export function publicModelId(id) {
+  const raw = String(id || "")
+  const slash = raw.lastIndexOf("/")
+  return slash >= 0 ? raw.slice(slash + 1) || raw : raw
+}
+
+function orgOf(id) {
   const raw = String(id || "")
   const slash = raw.indexOf("/")
-  if (slash > 0) {
-    const org = raw.slice(0, slash)
-    const withOrg = `${org} · ${base}`
-    if (idKey(withOrg).includes(idKey(id))) return withOrg
-    const rest = raw.slice(slash + 1).replace(/[-_/]+/g, " ").trim()
-    const fallback = `${org} · ${rest || base}`
-    if (idKey(fallback).includes(idKey(id))) return fallback
+  return slash > 0 ? raw.slice(0, slash) : ""
+}
+
+// 不同的厂有可能撞出同一个尾段（实测：MusePublic/Qwen-Image-Edit 与
+// Qwen/Qwen-Image-Edit，Qwen-Ambassador/Qwen3.8-27B 与 Qwen/Qwen3.8-27B）。
+// Magpie 的模型表按公开 id 作键，撞了会丢一个；按「状态更可用、厂商名与
+// 模型名一致」挑一个留下。
+function statusRank(status) {
+  switch (String(status || "")) {
+    case "ok":
+      return 0
+    case "limited":
+      return 1
+    case "unknown":
+      return 2
+    case "error":
+      return 3
+    case "blocked":
+    case "denied":
+      return 4
+    case "gone":
+    case "unsupported":
+      return 5
+    default:
+      return 2
   }
-  return base
+}
+
+function preferredRawId(profileId, a, b) {
+  const ea = entryOf(profileId, a)
+  const eb = entryOf(profileId, b)
+  const sa = statusRank(ea?.status)
+  const sb = statusRank(eb?.status)
+  if (sa !== sb) return sa < sb ? a : b
+  const ta = publicModelId(a)
+  const tb = publicModelId(b)
+  const oa = orgOf(a)
+  const ob = orgOf(b)
+  const ma = oa && ta.toLowerCase().startsWith(oa.toLowerCase()) ? 0 : 1
+  const mb = ob && tb.toLowerCase().startsWith(ob.toLowerCase()) ? 0 : 1
+  if (ma !== mb) return ma < mb ? a : b
+  return a
+}
+
+function uniquePublicIds(profileId, ids) {
+  const byPublic = new Map()
+  for (const id of ids) {
+    const pub = publicModelId(id)
+    if (!pub) continue
+    const prev = byPublic.get(pub)
+    byPublic.set(pub, prev ? preferredRawId(profileId, prev, id) : id)
+  }
+  return [...byPublic.values()]
+}
+
+// 只显示模型名，不带 "厂商 · " 前缀（用户明确不要）。公开 id 已经是尾段，
+// 和名字的字母数字一致，不会再触发 Magpie 的 rawId 补显。
+function modelName(id, knownName) {
+  const pub = publicModelId(id)
+  const base = knownName || displayName(pub)
+  return idKey(base).includes(idKey(pub)) ? base : displayName(pub)
 }
 
 function modalitiesOf(modality) {
@@ -99,8 +160,9 @@ export function modelEntry(profile, id, created) {
   const rate = rateOf(profile, id)
   const efforts = effortsOf(known)
   const dead = isListedDead(profile.id, id) || statusFromValue(known?.status) === "deprecated"
+  const pub = publicModelId(id)
   return {
-    id,
+    id: pub,
     providerID: profile.id,
     name: modelName(id, known?.name),
     api: { id, url: apiBase(profile), npm: "@ai-sdk/openai-compatible" },
@@ -139,16 +201,21 @@ export function modelEntry(profile, id, created) {
 // 换个账号或绑定阿里云之后直接可用。
 export function fallbackEntries(profile) {
   applyLearned(loadCatalog())
+  const ids = uniquePublicIds(
+    profile.id,
+    Object.keys(siteModels(profile.id)).filter((id) => {
+      const status = entryOf(profile.id, id)?.status
+      // blocked：这个账号调不动（换账号能好）；error：上次探活没结论。
+      // 两类都不算「确认可调」，不进兜底。
+      if (status === "denied" || status === "blocked" || status === "error") return false
+      return statusFromValue(status) === "active" && !isListedDead(profile.id, id)
+    }),
+  )
   return Object.fromEntries(
-    Object.keys(siteModels(profile.id))
-      .filter((id) => {
-        const status = entryOf(profile.id, id)?.status
-        // blocked：这个账号调不动（换账号能好）；error：上次探活没结论。
-        // 两类都不算「确认可调」，不进兜底。
-        if (status === "denied" || status === "blocked" || status === "error") return false
-        return statusFromValue(status) === "active" && !isListedDead(profile.id, id)
-      })
-      .map((id) => [id, modelEntry(profile, id, undefined)]),
+    ids.map((id) => {
+      const entry = modelEntry(profile, id, undefined)
+      return [entry.id, entry]
+    }),
   )
 }
 
@@ -177,7 +244,9 @@ async function probeAlive(profile, id, token, extra = {}) {
       try {
         body = JSON.parse(text)
       } catch {}
-      const message = body?.choices?.[0]?.message
+      // 正常非流式回答在 choice.message；魔搭部分新模型会返回 choice.delta 形态。
+      const choice = body?.choices?.[0]
+      const message = choice?.message ?? choice?.delta
       return {
         status: "ok",
         reasoning: Boolean(message?.reasoning_content) || Boolean(body?.usage?.completion_tokens_details?.reasoning_tokens),
@@ -343,6 +412,12 @@ export async function modelsFor(profile, providerModels, auth, signal, opts = {}
     }
   }
 
-  const out = Object.fromEntries(rows.map((m) => [m.id, modelEntry(profile, m.id, m.created)]))
+  const byId = new Map(rows.map((m) => [m.id, m]))
+  const out = Object.fromEntries(
+    uniquePublicIds(profile.id, rows.map((m) => m.id)).map((id) => {
+      const entry = modelEntry(profile, id, byId.get(id)?.created)
+      return [entry.id, entry]
+    }),
+  )
   return Object.keys(out).length ? out : fallback
 }

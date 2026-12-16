@@ -7,7 +7,7 @@ import path from "node:path"
 import { CN } from "../src/sites.mjs"
 import { beijingDay, bucketize, nextBeijingReset, summarize, vendorTime } from "../src/net.mjs"
 import { usageCard } from "../src/usage.mjs"
-import { fallbackEntries, modelEntry } from "../src/models.mjs"
+import { fallbackEntries, modelEntry, publicModelId } from "../src/models.mjs"
 import { _setCatalog, displayName, entryOf, listedInCatalog, loadCatalog, rateOf, statusFromValue } from "../src/catalog.mjs"
 import { _resetLearned, _setLearnedPath, applyLearned, isTested, loadLearned, rememberLearned } from "../src/learned.mjs"
 import { rateFromTiers } from "../src/rates.mjs"
@@ -135,16 +135,26 @@ test("displayName 把厂商 id 读成人看的名字", () => {
   assert.equal(displayName("Qwen/Qwen3-Coder-30B-A3B-Instruct"), "Qwen3 Coder 30B A3B Instruct")
 })
 
-test("modelEntry 用目录里的名字，查不到才拆 id；名字带厂商前缀，避免 Magpie 再补原始 id", () => {
+test("modelEntry 只显示模型名，公开 id 取尾段，完整上游 id 放在 api.id", () => {
   useCatalog({ "Qwen/Qwen4-35B-A3B": { name: "Qwen4 35B A3B", status: "ok" } })
-  assert.equal(modelEntry(CN, "Qwen/Qwen4-35B-A3B").name, "Qwen · Qwen4 35B A3B")
-  assert.equal(modelEntry(CN, "new-vendor/Some-New-Model").name, "new-vendor · Some New Model")
-  // 新模型不在目录里：同样带上厂商前缀，Magpie 的 rawId 检查不会命中
+  const qwen = modelEntry(CN, "Qwen/Qwen4-35B-A3B")
+  assert.equal(qwen.name, "Qwen4 35B A3B")
+  assert.equal(qwen.id, "Qwen4-35B-A3B")
+  assert.equal(qwen.api.id, "Qwen/Qwen4-35B-A3B")
+
+  // 新模型不在目录里：同样只显示模型名，不带厂商前缀，也不再补原始 id
   const fresh = modelEntry(CN, "deepseek-ai/DeepSeek-V4.1-Flash-1214")
-  assert.equal(fresh.name, "deepseek-ai · DeepSeek V4.1 Flash 1214")
+  assert.equal(fresh.name, "DeepSeek V4.1 Flash 1214")
+  assert.equal(fresh.id, "DeepSeek-V4.1-Flash-1214")
+  assert.equal(fresh.api.id, "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+
+  // Magpie 的 rawId 检查按公开 id 算：名字要包含公开 id 的全部字母数字
   const idKey = (v) => String(v || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
   for (const id of ["Qwen/Qwen4-35B-A3B", "new-vendor/Some-New-Model", "deepseek-ai/DeepSeek-V4.1-Flash-1214"]) {
-    assert.ok(idKey(modelEntry(CN, id).name).includes(idKey(id)))
+    const entry = modelEntry(CN, id)
+    assert.equal(entry.id, publicModelId(id))
+    assert.ok(idKey(entry.name).includes(idKey(entry.id)), `${entry.name} 缺少 ${entry.id}`)
+    assert.equal(entry.name.includes(" · "), false)
   }
 })
 
@@ -160,7 +170,8 @@ test("modelEntry 是完整形态：能力、限额、发布日都在", () => {
   })
   const entry = modelEntry(CN, "deepseek-ai/DeepSeek-V4.1-Flash-1017", 1780000000)
   assert.equal(entry.providerID, "modelscope-cn")
-  assert.equal(entry.limit.context, 1048576)
+  // 1048576（1 MiB）规整为十进制 1M，Magpie 的 1M 徽章才统一显示 "1M" 而不是 "1.0M"
+  assert.equal(entry.limit.context, 1000000)
   assert.equal(entry.capabilities.reasoning, true)
   assert.equal(entry.capabilities.input.image, true)
   assert.equal(entry.capabilities.toolcall, true)
@@ -222,15 +233,19 @@ test("图片能力按目录里的 modality：视觉收图、画图模型不产�
   assert.equal(i.capabilities.output.image, true)
 })
 
-test("窗口按实测值优先于仓库声明值，两个都没有才回落 128K", () => {
+test("窗口按实测值优先于仓库声明值，两个都没有才回落 128K；整百万附近统一成 1M 显示", () => {
   useCatalog({
     "a/real": { ctx: 262144, ctxReal: 258048 },
     "b/declared": { ctx: 1048576 },
     "c/none": {},
+    "d/real": { ctx: 1048576, ctxReal: 1000000 },
+    "e/almost": { ctxReal: 983616 },
   })
   assert.equal(modelEntry(CN, "a/real").limit.context, 258048)
-  assert.equal(modelEntry(CN, "b/declared").limit.context, 1048576)
+  assert.equal(modelEntry(CN, "b/declared").limit.context, 1000000)
   assert.equal(modelEntry(CN, "c/none").limit.context, 128000)
+  assert.equal(modelEntry(CN, "d/real").limit.context, 1000000)
+  assert.equal(modelEntry(CN, "e/almost").limit.context, 1000000)
 })
 
 test("推理强度只来自目录里实测通过的档位，顺序从弱到强", () => {
@@ -347,6 +362,13 @@ test("learned 老数据迁移：只有真正测到过的才补永久标记，计
     assert.equal("rateTried" in patch, false)
     assert.equal("checked" in patch, false)
   }
+  // 加载时顺手把旧格式写回磁盘，避免文件里一直留着过期字段
+  const disk = JSON.parse(fs.readFileSync(file, "utf8"))
+  const saved = disk.sites["modelscope-cn"].models
+  assert.deepEqual(Object.keys(saved).sort(), ["new/ok", "new/tested"])
+  assert.equal(typeof saved["new/ok"].testedAt, "number")
+  assert.equal("rateTried" in saved["new/ok"], false)
+  assert.equal("checked" in saved["new/ok"], false)
 })
 
 test("listedInCatalog 只认 catalog.json 原本的 id，learned 补进来的不算", (t) => {
@@ -363,17 +385,29 @@ test("listedInCatalog 只认 catalog.json 原本的 id，learned 补进来的不
   assert.equal(listedInCatalog("modelscope-cn", "a/new"), false)
 })
 
-test("兜底列表只收可调的，死模型不进选择器", () => {
+test("兜底列表只收可调的，死模型不进选择器；公开 id 取尾段且不撞键", () => {
   useCatalog({
     "live/one": { status: "ok" },
-    "busy/one": { status: "limited" },
-    "dead/one": { status: "gone" },
-    "dead/two": { status: "denied" },
-    "dead/three": { status: "unsupported" },
+    "busy/two": { status: "limited" },
+    "dead/gone": { status: "gone" },
+    "dead/denied": { status: "denied" },
+    "dead/unsupported": { status: "unsupported" },
   })
   const list = fallbackEntries(CN)
-  assert.deepEqual(Object.keys(list).sort(), ["busy/one", "live/one"])
-  for (const m of Object.values(list)) assert.equal(m.providerID, "modelscope-cn")
+  assert.deepEqual(Object.keys(list).sort(), ["one", "two"])
+  for (const m of Object.values(list)) {
+    assert.equal(m.providerID, "modelscope-cn")
+    assert.ok(m.api.id.includes("/"))
+    assert.equal(m.id, publicModelId(m.api.id))
+  }
+  // 两个厂商撞同一个尾段时只保留一个，优先可用状态
+  useCatalog({
+    "Qwen/Qwen3.8-27B": { status: "ok" },
+    "Qwen-Ambassador/Qwen3.8-27B": { status: "blocked" },
+  })
+  const deduped = fallbackEntries(CN)
+  assert.deepEqual(Object.keys(deduped), ["Qwen3.8-27B"])
+  assert.equal(deduped["Qwen3.8-27B"].api.id, "Qwen/Qwen3.8-27B")
 })
 
 test("仓库里那份 catalog.json 是完整的：每条都有状态和检查日期", () => {
@@ -385,6 +419,8 @@ test("仓库里那份 catalog.json 是完整的：每条都有状态和检查日
     const models = body?.models ?? {}
     const ids = Object.keys(models)
     assert.ok(ids.length > 0, `${provider} 没有模型`)
+    const profile = { id: provider, api: "https://example.invalid/v1" }
+    const idKey = (v) => String(v || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
     for (const id of ids) {
       const m = models[id]
       assert.ok(["text", "vision", "image"].includes(m.modality), `${id} 的 modality 不合法`)
@@ -399,6 +435,9 @@ test("仓库里那份 catalog.json 是完整的：每条都有状态和检查日
         if (k in m) assert.equal(typeof m[k], "number", `${id} 的 ${k} 不是数字`)
       }
       if (m.efforts) assert.ok(Array.isArray(m.efforts) && m.efforts.length, `${id} 的 efforts 是空的`)
+      const entry = modelEntry(profile, id)
+      assert.equal(entry.id, publicModelId(id), `${id} 的公开 id 不对`)
+      assert.ok(idKey(entry.name).includes(idKey(entry.id)), `${id} 的名字会触发 Magpie 补原始 id：${entry.name}`)
     }
   }
 })

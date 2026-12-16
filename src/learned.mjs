@@ -63,6 +63,19 @@ function normalizeStored(patch) {
   return Object.keys(out).length ? out : null
 }
 
+function writeLearned(file, learned) {
+  if (!file) return
+  try {
+    const dir = path.dirname(file)
+    fs.mkdirSync(dir, { recursive: true })
+    const tmp = `${file}.tmp`
+    fs.writeFileSync(tmp, `${JSON.stringify(learned, null, 2)}\n`)
+    fs.renameSync(tmp, file)
+  } catch {
+    // 缓存目录不可写（只读安装、权限不足）不该影响列模型
+  }
+}
+
 export function loadLearned() {
   if (cache) return cache
   cache = { sites: {} }
@@ -82,6 +95,9 @@ export function loadLearned() {
         if (Object.keys(models).length) sites[providerId] = { models }
       }
       cache = { sites }
+      // 老版本留下的 limited / rateTried / checked 等字段只保留在内存里不够，
+      // 顺手把规范化后的结果写回文件，免得用户总看到一份过期格式的缓存。
+      if (JSON.stringify(body) !== JSON.stringify(cache)) writeLearned(file, cache)
     }
   } catch {
     // 文件不存在或被改坏：当成空缓存，不挡插件启动
@@ -132,15 +148,7 @@ export function rememberLearned(providerId, id, patch) {
 
   const file = learnedFile()
   if (!file) return
-  try {
-    const dir = path.dirname(file)
-    fs.mkdirSync(dir, { recursive: true })
-    const tmp = `${file}.tmp`
-    fs.writeFileSync(tmp, `${JSON.stringify(learned, null, 2)}\n`)
-    fs.renameSync(tmp, file)
-  } catch {
-    // 缓存目录不可写（只读安装、权限不足）不该影响列模型
-  }
+  writeLearned(file, learned)
 }
 
 // 一个模型是否真的测到过（吃过一次 200）。测过永久为真，没有过期。

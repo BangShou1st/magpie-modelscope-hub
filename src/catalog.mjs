@@ -142,10 +142,21 @@ export function effortsOf(entry) {
   return Array.isArray(list) ? list.filter((e) => typeof e === "string" && e) : []
 }
 
+// Magpie 的 1M 徽章用 n / 1e6，整数直接写 "1M"，非整数保留一位小数。
+// 1 MiB = 1048576 会被写成 "1.0M"，和厂商按十进制写的 1000000（"1M"）
+// 看起来不统一。1M / 2M / 10M 这类和整百万差不到 5% 的窗口，统一报成
+// 十进制整百万，徽章就只会出现 "1M"，dsh 按窗口减 72K 的压缩阈值也不受影响。
+function tidyContext(n) {
+  const millions = n / 1_000_000
+  const rounded = Math.round(millions)
+  if (rounded >= 1 && Math.abs(millions - rounded) <= 0.05) return rounded * 1_000_000
+  return n
+}
+
 // 上下文窗口：实测值优先于声明值。两个都没有才回落 128K。
 export function contextOf(entry) {
   for (const n of [entry?.ctxReal, entry?.ctx]) {
-    if (typeof n === "number" && Number.isFinite(n) && n > 0) return n
+    if (typeof n === "number" && Number.isFinite(n) && n > 0) return tidyContext(n)
   }
   return undefined
 }

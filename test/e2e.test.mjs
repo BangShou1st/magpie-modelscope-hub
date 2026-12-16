@@ -92,6 +92,10 @@ function makeSite() {
           if (body.model === "test/model-c") {
             return send({ choices: [{ message: { content: "ok" } }] })
           }
+          // 魔搭部分新模型非流式也回 choices[0].delta 形态
+          if (body.model === "test/model-d") {
+            return send({ choices: [{ delta: { content: "ok", reasoning_content: "think" } }] })
+          }
           return send({
             choices: [{ message: { content: "ok", reasoning_content: "think" } }],
             usage: { completion_tokens_details: { reasoning_tokens: 2 } },
@@ -177,11 +181,16 @@ test("端到端：签到 → 到账 → 用量卡 → 只有点获取模型才�
   const auto = await plugin.provider.models({ models: {} }, { auth: { type: "api", key: TOKEN } })
   assert.equal(state.modelsHits, 1)
   assert.equal(state.chatHits, 0)
-  assert.ok(auto["test/model-a"])
-  assert.equal(auto["test/model-a"].providerID, "modelscope-cn")
-  assert.equal(auto["test/model-a"].limit.context, 128000)
-  assert.equal(auto["test/model-a"].rate, undefined)
-  assert.equal(auto["test/model-a"].capabilities.reasoning, false)
+  assert.ok(auto["model-a"])
+  assert.equal(auto["model-a"].id, "model-a")
+  assert.equal(auto["model-a"].api.id, "test/model-a")
+  assert.equal(auto["model-a"].providerID, "modelscope-cn")
+  assert.equal(auto["model-a"].limit.context, 128000)
+  assert.equal(auto["model-a"].rate, undefined)
+  assert.equal(auto["model-a"].capabilities.reasoning, false)
+  // 不在目录里的新模型只显示模型名，不带厂商前缀，也不触发 Magpie 补原始 id
+  assert.equal(auto["model-a"].name, "model a")
+  assert.equal(auto["model-a"].name.includes(" · "), false)
 
   // 用户点「获取模型」：5 个新模型全部并发探测，不受 3 个上限限制
   const fetched = await plugin.provider.models(
@@ -190,15 +199,15 @@ test("端到端：签到 → 到账 → 用量卡 → 只有点获取模型才�
   )
   assert.equal(state.modelsHits, 2)
   assert.equal(state.chatHits, 5)
-  assert.equal(fetched["test/model-a"].limit.context, 262144)
-  assert.equal(fetched["test/model-a"].rate, 2)
-  assert.equal(fetched["test/model-a"].capabilities.reasoning, true)
-  assert.deepEqual(Object.keys(fetched["test/model-a"].variants), ["low", "high"])
+  assert.equal(fetched["model-a"].limit.context, 262144)
+  assert.equal(fetched["model-a"].rate, 2)
+  assert.equal(fetched["model-a"].capabilities.reasoning, true)
+  assert.deepEqual(Object.keys(fetched["model-a"].variants), ["low", "high"])
   // 模型卡写了档位、但探活没有 reasoning_content：不能画档位
-  assert.ok(fetched["test/model-c"])
-  assert.equal(fetched["test/model-c"].capabilities.reasoning, false)
-  assert.deepEqual(fetched["test/model-c"].variants, {})
-  for (const id of ["test/model-d", "test/model-e", "test/model-f"]) {
+  assert.ok(fetched["model-c"])
+  assert.equal(fetched["model-c"].capabilities.reasoning, false)
+  assert.deepEqual(fetched["model-c"].variants, {})
+  for (const id of ["model-d", "model-e", "model-f"]) {
     assert.equal(fetched[id].capabilities.reasoning, true)
     assert.deepEqual(Object.keys(fetched[id].variants), ["low", "high"])
   }
@@ -210,7 +219,7 @@ test("端到端：签到 → 到账 → 用量卡 → 只有点获取模型才�
   )
   assert.equal(state.modelsHits, 3)
   assert.equal(state.chatHits, 5)
-  assert.equal(again["test/model-a"].rate, 2)
+  assert.equal(again["model-a"].rate, 2)
 
   // 自动列模型每次都现拉 /v1/models（没有 2 分钟缓存/过期），但同样不探测
   await plugin.provider.models({ models: {} }, { auth: { type: "api", key: TOKEN } })
@@ -264,15 +273,16 @@ test("端到端：只有 200 才算测过；500 不写标记，下次手动获�
   // 第一次手动获取：chat 500，不算测过，属性保持默认
   const first = await plugin.provider.models({ models: {} }, { ...auth, refresh: true })
   assert.equal(state.chatHits, 1)
-  assert.equal(first["flaky/new"].capabilities.reasoning, false)
-  assert.deepEqual(first["flaky/new"].variants, {})
+  assert.equal(first["new"].api.id, "flaky/new")
+  assert.equal(first["new"].capabilities.reasoning, false)
+  assert.deepEqual(first["new"].variants, {})
 
   // 第二次手动获取：再试一次，这次 200 → 记为测过并拿到档位
   state.succeed = true
   const second = await plugin.provider.models({ models: {} }, { ...auth, refresh: true })
   assert.equal(state.chatHits, 2)
-  assert.equal(second["flaky/new"].capabilities.reasoning, true)
-  assert.deepEqual(Object.keys(second["flaky/new"].variants), ["low", "high"])
+  assert.equal(second["new"].capabilities.reasoning, true)
+  assert.deepEqual(Object.keys(second["new"].variants), ["low", "high"])
 
   // 第三次：测过了，永久不再发 chat
   await plugin.provider.models({ models: {} }, { ...auth, refresh: true })
