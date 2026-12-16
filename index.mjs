@@ -9,7 +9,8 @@
 
 import { AI, CN } from "./src/sites.mjs"
 import { apiBase } from "./src/sites.mjs"
-import { fallbackEntries, modelsFor } from "./src/models.mjs"
+import { fallbackEntries, modelsFor, needsCallLearning, noteSuccessfulCall } from "./src/models.mjs"
+import { ledgerTiers } from "./src/net.mjs"
 import { checkinFor } from "./src/checkin.mjs"
 import { dropLive, noteCall, resetLive, usageFor } from "./src/usage.mjs"
 import { resetModelsCache } from "./src/models.mjs"
@@ -56,13 +57,24 @@ function makePlugin(profile) {
               const headers = new Headers(init?.headers)
               headers.set("authorization", `Bearer ${auth.key}`)
               const prepared = withUsageOption(input, init)
-              const rate = rateOf(profile, requestModel(prepared))
+              const model = requestModel(prepared)
+              const rate = rateOf(profile, model)
+              // 新模型第一次真实推理可能来自「测试」按钮或正常对话，不一定是
+              // 「获取模型」。这次 200 已经花了魔粒：顺便买前读一次免费账单，
+              // 成功后立刻记为已测，并补窗口/模态/思考/倍率/档位。
+              const learn = Boolean(model) && needsCallLearning(profile.id, model)
+              const beforePromise = learn
+                ? ledgerTiers(profile, auth.key, AbortSignal.timeout(3000)).catch(() => null)
+                : null
               const res = await fetch(input, { ...prepared, headers })
               if (res.status === 200) {
                 noteCall(profile, auth.key)
+                const hint = learn ? res.clone() : null
                 // 按次计费、单价已知：把这一笔的魔粒写进 usage.credit，
                 // magpie 的用量页就能逐条显示（WorkBuddy 的 credit 同一个字段）。
-                if (rate !== undefined) return withCredit(res, rate)
+                const result = rate !== undefined ? withCredit(res, rate) : res
+                if (learn) noteSuccessfulCall(profile, model, auth.key, hint, beforePromise)
+                return result
               }
               if (res.status === 401) return withSignIn(res, "expired")
               if (res.status === 403) return withSignIn(res, "kept")

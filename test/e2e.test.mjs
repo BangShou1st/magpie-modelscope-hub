@@ -289,6 +289,107 @@ test("端到端：只有 200 才算测过；500 不写标记，下次手动获�
   assert.equal(state.chatHits, 2)
 })
 
+test("端到端：模型旁「测试」或正常对话拿到 200 也算测过，之后不再重复探测", async (t) => {
+  let chatHits = 0
+  let calls = 0
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://x")
+    const send = (body, status = 200) => {
+      res.writeHead(status, { "content-type": "application/json" })
+      res.end(JSON.stringify(body))
+    }
+    if (url.pathname === "/api/v1/models/test/manual") {
+      return send({
+        Code: 200,
+        Data: {
+          Tasks: [{ Name: "image-text-to-text" }],
+          ReadMeContent: "supports `reasoning_effort`: `low`, `high`",
+        },
+      })
+    }
+    if (url.pathname === "/api/v1/models/test/manual/repo") {
+      return send({ max_position_embeddings: 1048576 })
+    }
+    if (url.pathname === "/openapi/v1/magicubes/transactions") {
+      const records = calls > 0
+        ? [{
+            type: "SPEND_CONFIRM",
+            rule_key: "api_inference",
+            gmt_created: DAY,
+            model_tier: "standard",
+            total_amount: 2 * calls,
+            count: calls,
+          }]
+        : []
+      return send({ Code: 200, Data: { records } })
+    }
+    if (url.pathname === "/models") {
+      return send({ data: [{ id: "test/manual", created: 1780000000 }] })
+    }
+    if (url.pathname === "/chat/completions") {
+      let raw = ""
+      req.on("data", (chunk) => { raw += chunk })
+      req.on("end", () => {
+        let body = {}
+        try { body = JSON.parse(raw) } catch {}
+        if (body.reasoning_effort === "__probe__") {
+          return send({ error: { message: "reasoning_effort must be one of: 'low', 'high'" } }, 400)
+        }
+        chatHits++
+        calls++
+        return send({
+          choices: [{ message: { content: "ok", reasoning_content: "think" } }],
+          usage: { completion_tokens_details: { reasoning_tokens: 2 } },
+        })
+      })
+      return
+    }
+    send({ Code: 404, Message: "not found" }, 404)
+  })
+  const site = await listen(server)
+  process.env.MODELSCOPE_CN_SITE_URL = site
+  process.env.MODELSCOPE_CN_API_BASE = site
+  t.after(() => {
+    delete process.env.MODELSCOPE_CN_SITE_URL
+    delete process.env.MODELSCOPE_CN_API_BASE
+    server.close()
+  })
+
+  _internal.resetLive()
+  _internal.resetModelsCache()
+  const plugin = await _internal.makePlugin(CN)({})
+  const auth = { type: "api", key: TOKEN }
+  const loader = await plugin.auth.loader(async () => auth)
+  const res = await loader.fetch(`${site}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "test/manual", messages: [{ role: "user", content: "ok" }] }),
+  })
+  assert.equal(res.status, 200)
+  assert.equal((await res.json()).choices[0].message.content, "ok")
+  assert.equal(chatHits, 1)
+
+  // 刚测过立刻点「获取模型」：不再对 test/manual 发 chat
+  const fetched = await plugin.provider.models({ models: {} }, { auth, refresh: true })
+  assert.ok(fetched.manual)
+  assert.equal(chatHits, 1)
+
+  // 等后台免费补全（模型页、config、档位 400、账单倍率）写完
+  let entry
+  for (let i = 0; i < 40; i++) {
+    const listed = await plugin.provider.models({ models: {} }, { auth })
+    entry = listed.manual
+    if (entry?.limit.context === 1000000 && entry.rate === 2 && Object.keys(entry.variants).length) break
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+  assert.equal(entry.limit.context, 1000000)
+  assert.equal(entry.capabilities.reasoning, true)
+  assert.equal(entry.capabilities.attachment, true)
+  assert.deepEqual(Object.keys(entry.variants), ["low", "high"])
+  assert.equal(entry.rate, 2)
+  assert.equal(chatHits, 1)
+})
+
 test("端到端：令牌被拒时，签到和用量都把账号标成需要重新登录", async (t) => {
   const server = http.createServer((req, res) => {
     res.writeHead(401, { "content-type": "application/json" })

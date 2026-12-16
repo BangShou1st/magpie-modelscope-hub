@@ -228,6 +228,130 @@ async function getJson(url, signal) {
   return res.json()
 }
 
+// 从免费 GET 的模型页 / config.json 里提取声明信息。拿不到就返回空。
+function factsFrom(metaValue, configValue) {
+  const patch = {}
+  let readme = ""
+  if (metaValue) {
+    const data = metaValue?.Data
+    readme = String(data?.ReadMeContent || "")
+    const tasks = data?.Tasks
+    const list = Array.isArray(tasks) ? tasks : tasks ? [tasks] : []
+    const pipeline = list.map((t) => t?.Name).filter(Boolean)
+    if (pipeline.length) {
+      patch.pipeline = pipeline
+      patch.modality = pipeline.includes("image-to-image")
+        ? "image"
+        : pipeline.includes("image-text-to-text")
+          ? "vision"
+          : "text"
+    }
+  }
+  if (configValue) {
+    const c = configValue
+    const n =
+      c?.max_position_embeddings ??
+      c?.text_config?.max_position_embeddings ??
+      c?.llm_config?.max_position_embeddings ??
+      c?.language_config?.max_position_embeddings
+    if (typeof n === "number" && n > 0) patch.ctx = n
+  }
+  return { patch, readme }
+}
+
+function hasReasoningFields(body) {
+  const choice = body?.choices?.[0]
+  const message = choice?.message ?? choice?.delta
+  if (typeof message?.reasoning_content === "string" && message.reasoning_content.length) return true
+  if (typeof message?.reasoning === "string" && message.reasoning.length) return true
+  return Number(body?.usage?.completion_tokens_details?.reasoning_tokens) > 0
+}
+
+function reasoningFromText(text) {
+  if (!text) return false
+  const trimmed = text.trim()
+  if (trimmed.startsWith("{")) {
+    try {
+      return hasReasoningFields(JSON.parse(trimmed))
+    } catch {}
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const raw = line.trim()
+    if (!raw.startsWith("data:")) continue
+    const payload = raw.slice(5).trim()
+    if (!payload || payload === "[DONE]") continue
+    try {
+      if (hasReasoningFields(JSON.parse(payload))) return true
+    } catch {}
+  }
+  return false
+}
+
+function cancelBody(response) {
+  try {
+    response?.body?.cancel?.().catch?.(() => {})
+  } catch {}
+}
+
+// 推理接口自己返回了 200：用户已经真实花了魔粒，这就是「测到了」。
+// 不管入口是「获取模型」还是模型旁的「测试」/正常对话，都只记这一次；
+// 免费 GET 的窗口与模态、响应里的 reasoning 和免费 400 枚举的档位随后补齐。
+export function needsCallLearning(profileId, id) {
+  const raw = String(id || "")
+  return Boolean(raw) && !listedInCatalog(profileId, raw) && !isTested(profileId, raw)
+}
+
+export function noteSuccessfulCall(profile, id, token, response, beforePromise) {
+  const modelId = String(id || "")
+  if (!modelId || listedInCatalog(profile.id, modelId) || isTested(profile.id, modelId)) {
+    cancelBody(response)
+    return Promise.resolve()
+  }
+  // 先同步落盘永久标记：后面的免费补全都失败/进程退出，也不会再花第二次。
+  rememberLearned(profile.id, modelId, { status: "ok", testedAt: Date.now() })
+
+  const k = `${profile.id}\u0000${modelId}`
+  const job = (async () => {
+    const base = siteBase(profile)
+    const rateTask = beforePromise
+      ? (async () => {
+          const before = await beforePromise.catch(() => null)
+          return before ? pollRate(profile, token, before) : null
+        })()
+      : Promise.resolve(null)
+    const [textRes, metaRes, configRes] = await Promise.allSettled([
+      response?.text?.() ?? Promise.resolve(""),
+      getJson(`${base}/api/v1/models/${modelId}`),
+      getJson(`${base}/api/v1/models/${modelId}/repo?Revision=master&FilePath=config.json`),
+    ])
+    const facts = factsFrom(
+      metaRes.status === "fulfilled" ? metaRes.value : null,
+      configRes.status === "fulfilled" ? configRes.value : null,
+    )
+    const reasoning = textRes.status === "fulfilled" ? reasoningFromText(textRes.value) : false
+    const patch = { ...facts.patch }
+    if (reasoning) patch.reasoning = true
+    if (Object.keys(patch).length) rememberLearned(profile.id, modelId, patch)
+
+    const menuTask = reasoning ? effortMenu(profile, modelId, token) : null
+    const [measured, menu] = await Promise.all([rateTask, menuTask])
+    const extra = {}
+    if (measured) {
+      extra.rate = measured.rate
+      extra.rateTier = measured.tier
+    }
+    if (reasoning) {
+      const efforts = menu ?? (facts.readme ? effortsFrom(facts.readme) : [])
+      if (efforts.length) extra.efforts = efforts
+    }
+    if (Object.keys(extra).length) rememberLearned(profile.id, modelId, extra)
+  })().catch(() => {}).finally(() => {
+    if (inflight.get(k) === job) inflight.delete(k)
+  })
+  inflight.set(k, job)
+  return job
+}
+
 // 一次最小请求，回答「这个新 id 现在能不能调、是不是思考模型」。
 // extra 可以带 reasoning_effort: "__probe__"，让网关用 400 回一份档位枚举。
 async function probeAlive(profile, id, token, extra = {}) {
@@ -279,32 +403,12 @@ async function probeNewModel(profile, id, token) {
     ledgerTiers(profile, token, AbortSignal.timeout(3000)),
   ])
 
-  const patch = {}
-  let readme = ""
-  if (meta.status === "fulfilled") {
-    const data = meta.value?.Data
-    readme = String(data?.ReadMeContent || "")
-    const tasks = data?.Tasks
-    const list = Array.isArray(tasks) ? tasks : tasks ? [tasks] : []
-    const pipeline = list.map((t) => t?.Name).filter(Boolean)
-    if (pipeline.length) {
-      patch.pipeline = pipeline
-      patch.modality = pipeline.includes("image-to-image")
-        ? "image"
-        : pipeline.includes("image-text-to-text")
-          ? "vision"
-          : "text"
-    }
-  }
-  if (config.status === "fulfilled") {
-    const c = config.value
-    const n =
-      c?.max_position_embeddings ??
-      c?.text_config?.max_position_embeddings ??
-      c?.llm_config?.max_position_embeddings ??
-      c?.language_config?.max_position_embeddings
-    if (typeof n === "number" && n > 0) patch.ctx = n
-  }
+  const facts = factsFrom(
+    meta.status === "fulfilled" ? meta.value : null,
+    config.status === "fulfilled" ? config.value : null,
+  )
+  const patch = { ...facts.patch }
+  const readme = facts.readme
 
   const probe = await probeAlive(profile, id, token)
   if (!probe || probe.status !== "ok") return
