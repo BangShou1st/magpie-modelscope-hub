@@ -135,10 +135,17 @@ test("displayName 把厂商 id 读成人看的名字", () => {
   assert.equal(displayName("Qwen/Qwen3-Coder-30B-A3B-Instruct"), "Qwen3 Coder 30B A3B Instruct")
 })
 
-test("modelEntry 用目录里的名字，查不到才拆 id", () => {
+test("modelEntry 用目录里的名字，查不到才拆 id；名字带厂商前缀，避免 Magpie 再补原始 id", () => {
   useCatalog({ "Qwen/Qwen4-35B-A3B": { name: "Qwen4 35B A3B", status: "ok" } })
-  assert.equal(modelEntry(CN, "Qwen/Qwen4-35B-A3B").name, "Qwen4 35B A3B")
-  assert.equal(modelEntry(CN, "new-vendor/Some-New-Model").name, "Some New Model")
+  assert.equal(modelEntry(CN, "Qwen/Qwen4-35B-A3B").name, "Qwen · Qwen4 35B A3B")
+  assert.equal(modelEntry(CN, "new-vendor/Some-New-Model").name, "new-vendor · Some New Model")
+  // 新模型不在目录里：同样带上厂商前缀，Magpie 的 rawId 检查不会命中
+  const fresh = modelEntry(CN, "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+  assert.equal(fresh.name, "deepseek-ai · DeepSeek V4.1 Flash 1214")
+  const idKey = (v) => String(v || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
+  for (const id of ["Qwen/Qwen4-35B-A3B", "new-vendor/Some-New-Model", "deepseek-ai/DeepSeek-V4.1-Flash-1214"]) {
+    assert.ok(idKey(modelEntry(CN, id).name).includes(idKey(id)))
+  }
 })
 
 test("modelEntry 是完整形态：能力、限额、发布日都在", () => {

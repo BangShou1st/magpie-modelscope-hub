@@ -58,6 +58,27 @@ function releaseDate(created) {
   return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10)
 }
 
+const idKey = (value) => String(value || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
+
+// Magpie 的模型 chip 会在 name 里不包含 id（忽略大小写和符号）时，于名字后面
+// 再补一段灰色的原始 id（rawId）。把厂商前缀并进名字里，让 id 的字符都包含在
+// name 中，就不会再在后面冒出 "deepseek-ai/DeepSeek-V4.1-Flash-1214" 这一串。
+function modelName(id, knownName) {
+  const base = knownName || displayName(id)
+  if (!base || idKey(base).includes(idKey(id))) return base
+  const raw = String(id || "")
+  const slash = raw.indexOf("/")
+  if (slash > 0) {
+    const org = raw.slice(0, slash)
+    const withOrg = `${org} · ${base}`
+    if (idKey(withOrg).includes(idKey(id))) return withOrg
+    const rest = raw.slice(slash + 1).replace(/[-_/]+/g, " ").trim()
+    const fallback = `${org} · ${rest || base}`
+    if (idKey(fallback).includes(idKey(id))) return fallback
+  }
+  return base
+}
+
 function modalitiesOf(modality) {
   if (modality === "image") {
     return { input: { image: true }, output: { text: false, image: true }, attachment: true }
@@ -81,7 +102,7 @@ export function modelEntry(profile, id, created) {
   return {
     id,
     providerID: profile.id,
-    name: known?.name || displayName(id),
+    name: modelName(id, known?.name),
     api: { id, url: apiBase(profile), npm: "@ai-sdk/openai-compatible" },
     status: dead ? "deprecated" : "active",
     // 窗口：实测值 > 仓库声明值 > 128K。dsh 按「窗口 − 72K」当压缩阈值，

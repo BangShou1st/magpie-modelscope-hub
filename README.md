@@ -41,6 +41,10 @@ magpie plugin login modelscope-ai
 但这个接口只回 id——上下文多大、收不收图、是不是思考模型、能不能调、一次扣多少
 魔粒，一个都没有。这些全在 `catalog.json` 里。
 
+模型显示名会带上厂商前缀（如 `deepseek-ai · DeepSeek V4.1 Flash 1214`）：Magpie 在
+显示名不包含模型 id（忽略大小写和符号）时，会在名字后面再补一段灰色的原始 id，
+带上厂商前缀后就不会重复显示 `deepseek-ai/DeepSeek-V4.1-Flash-1214` 了。
+
 ### catalog.json 的字段从哪来
 
 | 字段 | 怎么测 | 花魔粒 |
