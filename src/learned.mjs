@@ -2,9 +2,13 @@
 // 做一次探测，测到的窗口/模态/状态/倍率/档位永久保存在这里。
 //
 // 规则：
-//   - 只有真正拿到 HTTP 200（扣了魔粒）才写入 testedAt 和结果；超时、
-//     断网、401/429/500 等不算测过，下次用户手动获取模型时可以再试。
-//   - 一个模型写过 testedAt 就永远不再探测，没有任何过期/重试计时。
+//   - 只有探针给出明确结论才写入 testedAt + probeV：chat 返回 200，或者
+//     400 + 档位枚举（网关已把请求路由到 provider 并校验了参数）。超时、
+//     断网、401/429/5xx、其它 400 不算测过，下次用户手动获取模型可以再试。
+//   - probeV 是探测逻辑的版本号。改过「怎么测思考/档位」就抬 PROBE_VERSION：
+//     旧版本写下的记录（没有 probeV 或低于当前）会在下次点「获取模型」时按
+//     新探针自动重测一次，测完才写新的 probeV。
+//   - 写过当前版本 probeV 就永远不再探，没有任何过期/重试计时。
 //   - 合并进 catalog 时 catalog 已有的字段优先，学到的只补空。
 //
 // 文件默认 %LOCALAPPDATA%\magpie-modelscope-hub\learned.json（Windows）
@@ -16,6 +20,12 @@ import os from "node:os"
 import path from "node:path"
 
 const OFF = "off"
+
+// 探测逻辑版本。v1：看 chat 200 响应里有没有 reasoning_content（会漏掉
+// reasoning_effort 被忽略的模型，比如 1214 / Xing4.0）；v2：统一用带非法
+// reasoning_effort 的探针 + 多家 400 文案解析。抬它会让旧 learned 记录自动重测。
+export const PROBE_VERSION = 2
+
 const FIELDS = new Set([
   "name",
   "modality",
@@ -28,6 +38,7 @@ const FIELDS = new Set([
   "rate",
   "rateTier",
   "testedAt",
+  "probeV",
 ])
 
 let cache
@@ -151,10 +162,23 @@ export function rememberLearned(providerId, id, patch) {
   writeLearned(file, learned)
 }
 
-// 一个模型是否真的测到过（吃过一次 200）。测过永久为真，没有过期。
+export function learnedOf(providerId, id) {
+  return loadLearned().sites?.[providerId]?.models?.[String(id || "")]
+}
+
+// 一个模型是否真的测到过（拿到过明确结论）。测过永久为真，没有过期。
 export function isTested(providerId, id) {
-  const patch = loadLearned().sites?.[providerId]?.models?.[String(id || "")]
+  const patch = learnedOf(providerId, id)
   return typeof patch?.testedAt === "number" && patch.testedAt > 0
+}
+
+// 「获取模型」时该不该探它：没测过，或者 learned 里是旧版探测逻辑写下的结论
+// （没有 probeV 或版本低于当前）。catalog 里已有的模型不走这里。
+export function needsProbe(providerId, id) {
+  const patch = learnedOf(providerId, id)
+  if (!patch) return true
+  if (typeof patch.testedAt !== "number" || patch.testedAt <= 0) return true
+  return !(typeof patch.probeV === "number" && patch.probeV >= PROBE_VERSION)
 }
 
 // 测试用：换一份缓存路径，或清掉内存缓存。

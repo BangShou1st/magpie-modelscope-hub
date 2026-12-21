@@ -3,10 +3,14 @@
 
 import test from "node:test"
 import assert from "node:assert/strict"
+import fs from "node:fs"
 import http from "node:http"
+import os from "node:os"
+import path from "node:path"
 
 import { CN } from "../src/sites.mjs"
 import { beijingDay } from "../src/net.mjs"
+import { _resetLearned, _setLearnedPath, loadLearned } from "../src/learned.mjs"
 import { _internal } from "../index.mjs"
 
 process.env.MAGPIE_MODELSCOPE_LEARNED = "off"
@@ -15,8 +19,10 @@ const DAY = beijingDay()
 const TOKEN = "ms-testtoken-0123456789"
 
 // 站点状态：签到前账本里没有发放行，login/info 之后才有。
+// probeHits：所有 /chat/completions 请求数（统一探针，都带 reasoning_effort）。
+// chatHits：其中真的扣了魔粒的（回 200 的）次数。
 function makeSite() {
-  const state = { checkedIn: false, balance: 238, calls: 1, chatHits: 0, modelsHits: 0 }
+  const state = { checkedIn: false, balance: 238, calls: 1, probeHits: 0, chatHits: 0, modelsHits: 0 }
   const earnRow = () => ({
     type: "EARN",
     rule_key: "daily_active",
@@ -75,32 +81,59 @@ function makeSite() {
         },
       })
     }
+    if (url.pathname === "/api/v1/models/test/model-e") {
+      return send({
+        Code: 200,
+        Data: {
+          Tasks: [{ Name: "text-generation" }],
+          ReadMeContent: "supports `reasoning_effort`: `low`, `high`",
+        },
+      })
+    }
     if (url.pathname === "/chat/completions") {
       let raw = ""
       req.on("data", (chunk) => { raw += chunk })
       req.on("end", () => {
         let body = {}
         try { body = JSON.parse(raw) } catch {}
-        if (body.reasoning_effort === "__probe__") {
-          return send({ error: { message: "reasoning_effort must be one of: 'low', 'high'" } }, 400)
+        state.probeHits++
+        if (body.reasoning_effort !== "__probe__") {
+          state.chatHits++
+          state.calls++
+          return send({ choices: [{ message: { content: "unexpected" } }] })
         }
-        state.chatHits++
-        state.calls++
-        // 让并发的探活都落在各自 before 账单快照之后，倍率归因稳定。
-        setTimeout(() => {
-          // model-c 的模型卡写了档位，但探活没有 reasoning_content：不该画档位
-          if (body.model === "test/model-c") {
-            return send({ choices: [{ message: { content: "ok" } }] })
-          }
-          // 魔搭部分新模型非流式也回 choices[0].delta 形态
-          if (body.model === "test/model-d") {
-            return send({ choices: [{ delta: { content: "ok", reasoning_content: "think" } }] })
-          }
-          return send({
+        // 真的扣了魔粒的 200：延迟一点回，让并发探针都落在各自 before 账单快照之后，倍率归因稳定。
+        const paid = (reply) => {
+          state.chatHits++
+          state.calls++
+          setTimeout(reply, 30)
+        }
+        // model-a：思考模型 → 400 + 档位枚举（没走到推理，0 魔粒）
+        if (body.model === "test/model-a") {
+          return send({ error: { message: "reasoning_effort must be one of: 'high', 'low'" } }, 400)
+        }
+        // model-c：非思考模型 → 忽略 reasoning_effort 回 200；模型卡写了档位也不能画
+        if (body.model === "test/model-c") {
+          return paid(() => send({ choices: [{ message: { content: "ok" } }] }))
+        }
+        // model-d：魔搭部分新模型非流式也回 choices[0].delta 形态，reasoning_content 在 delta 里
+        if (body.model === "test/model-d") {
+          return paid(() => send({ choices: [{ delta: { content: "ok", reasoning_content: "think" } }] }))
+        }
+        // model-e：200 里看出思考（message + reasoning_tokens），档位靠模型卡兜底
+        if (body.model === "test/model-e") {
+          return paid(() => send({
             choices: [{ message: { content: "ok", reasoning_content: "think" } }],
             usage: { completion_tokens_details: { reasoning_tokens: 2 } },
-          })
-        }, 30)
+          }))
+        }
+        // model-f：枚举里带 ultra —— 插件不收（Magpie 会把 ultra 折成 max）
+        if (body.model === "test/model-f") {
+          return send({
+            error: { message: "'reasoning_effort' must be one of: 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'" },
+          }, 400)
+        }
+        return send({ error: { message: "unknown model" } }, 400)
       })
       return
     }
@@ -180,7 +213,7 @@ test("端到端：签到 → 到账 → 用量卡 → 只有点获取模型才�
   // 自动列模型：只拉免费的 /v1/models，0 魔粒、不发任何 chat
   const auto = await plugin.provider.models({ models: {} }, { auth: { type: "api", key: TOKEN } })
   assert.equal(state.modelsHits, 1)
-  assert.equal(state.chatHits, 0)
+  assert.equal(state.probeHits, 0)
   assert.ok(auto["model-a"])
   assert.equal(auto["model-a"].id, "model-a")
   assert.equal(auto["model-a"].api.id, "test/model-a")
@@ -192,43 +225,63 @@ test("端到端：签到 → 到账 → 用量卡 → 只有点获取模型才�
   assert.equal(auto["model-a"].name, "model a")
   assert.equal(auto["model-a"].name.includes(" · "), false)
 
-  // 用户点「获取模型」：5 个新模型全部并发探测，不受 3 个上限限制
+  // 用户点「获取模型」：5 个新模型全部并发探测，每个只发一次统一探针（带 reasoning_effort）
   const fetched = await plugin.provider.models(
     { models: {} },
     { auth: { type: "api", key: TOKEN }, refresh: true },
   )
   assert.equal(state.modelsHits, 2)
-  assert.equal(state.chatHits, 5)
+  assert.equal(state.probeHits, 5)
+  // 只有非思考模型（忽略 reasoning_effort 回 200）的那 3 个真的扣了魔粒
+  assert.equal(state.chatHits, 3)
+
+  // model-a：思考模型 → 400 档位枚举，0 魔粒，枚举就是 variants；没扣费也就没有倍率
   assert.equal(fetched["model-a"].limit.context, 262144)
-  assert.equal(fetched["model-a"].rate, 2)
   assert.equal(fetched["model-a"].capabilities.reasoning, true)
   assert.deepEqual(Object.keys(fetched["model-a"].variants), ["low", "high"])
-  // 模型卡写了档位、但探活没有 reasoning_content：不能画档位
+  assert.equal(fetched["model-a"].rate, undefined)
+
+  // model-c：非思考模型 → 忽略 reasoning_effort 回 200（花 1 次）；模型卡写了档位也不能画
   assert.ok(fetched["model-c"])
   assert.equal(fetched["model-c"].capabilities.reasoning, false)
   assert.deepEqual(fetched["model-c"].variants, {})
-  for (const id of ["model-d", "model-e", "model-f"]) {
-    assert.equal(fetched[id].capabilities.reasoning, true)
-    assert.deepEqual(Object.keys(fetched[id].variants), ["low", "high"])
-  }
+  assert.equal(fetched["model-c"].rate, 2)
 
-  // 再点一次「获取模型」：已经测过的 5 个一个都不再发 chat
+  // model-d：200 的 delta 里带 reasoning_content → 思考模型；拿不到档位枚举就留空
+  assert.equal(fetched["model-d"].capabilities.reasoning, true)
+  assert.deepEqual(fetched["model-d"].variants, {})
+  assert.equal(fetched["model-d"].rate, 2)
+
+  // model-e：200 里看出思考，档位用模型卡兜底
+  assert.equal(fetched["model-e"].capabilities.reasoning, true)
+  assert.deepEqual(Object.keys(fetched["model-e"].variants), ["low", "high"])
+
+  // model-f：枚举里的 ultra 不收（Magpie 会把 ultra 折成 max）；其余按弱→强排
+  assert.equal(fetched["model-f"].capabilities.reasoning, true)
+  assert.deepEqual(
+    Object.keys(fetched["model-f"].variants),
+    ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+  )
+
+  // 再点一次「获取模型」：已经测过的 5 个一个都不再发探针
   const again = await plugin.provider.models(
     { models: {} },
     { auth: { type: "api", key: TOKEN }, refresh: true },
   )
   assert.equal(state.modelsHits, 3)
-  assert.equal(state.chatHits, 5)
-  assert.equal(again["model-a"].rate, 2)
+  assert.equal(state.probeHits, 5)
+  assert.equal(state.chatHits, 3)
+  assert.equal(again["model-a"].rate, undefined)
 
   // 自动列模型每次都现拉 /v1/models（没有 2 分钟缓存/过期），但同样不探测
   await plugin.provider.models({ models: {} }, { auth: { type: "api", key: TOKEN } })
   assert.equal(state.modelsHits, 4)
-  assert.equal(state.chatHits, 5)
+  assert.equal(state.probeHits, 5)
+  assert.equal(state.chatHits, 3)
 })
 
-test("端到端：只有 200 才算测过；500 不写标记，下次手动获取会再试", async (t) => {
-  const state = { chatHits: 0, modelsHits: 0, succeed: false }
+test("端到端：只有明确结论（200 或 400 档位枚举）才算测过；500 不写标记，下次手动获取会再试", async (t) => {
+  const state = { probeHits: 0, modelsHits: 0, succeed: false }
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://x")
     const send = (body, status = 200) => {
@@ -245,11 +298,11 @@ test("端到端：只有 200 才算测过；500 不写标记，下次手动获�
       req.on("end", () => {
         let body = {}
         try { body = JSON.parse(raw) } catch {}
+        state.probeHits++
+        if (!state.succeed) return send({ error: { message: "upstream boom" } }, 500)
         if (body.reasoning_effort === "__probe__") {
           return send({ error: { message: "reasoning_effort must be one of: 'low', 'high'" } }, 400)
         }
-        state.chatHits++
-        if (!state.succeed) return send({ error: { message: "upstream boom" } }, 500)
         return send({ choices: [{ message: { content: "ok", reasoning_content: "think" } }] })
       })
       return
@@ -270,23 +323,23 @@ test("端到端：只有 200 才算测过；500 不写标记，下次手动获�
   const plugin = await _internal.makePlugin(CN)({})
   const auth = { auth: { type: "api", key: TOKEN } }
 
-  // 第一次手动获取：chat 500，不算测过，属性保持默认
+  // 第一次手动获取：探针 500，不算测过，属性保持默认
   const first = await plugin.provider.models({ models: {} }, { ...auth, refresh: true })
-  assert.equal(state.chatHits, 1)
+  assert.equal(state.probeHits, 1)
   assert.equal(first["new"].api.id, "flaky/new")
   assert.equal(first["new"].capabilities.reasoning, false)
   assert.deepEqual(first["new"].variants, {})
 
-  // 第二次手动获取：再试一次，这次 200 → 记为测过并拿到档位
+  // 第二次手动获取：再试一次，这次网关回 400 + 档位枚举 → 记为测过（0 魔粒）
   state.succeed = true
   const second = await plugin.provider.models({ models: {} }, { ...auth, refresh: true })
-  assert.equal(state.chatHits, 2)
+  assert.equal(state.probeHits, 2)
   assert.equal(second["new"].capabilities.reasoning, true)
   assert.deepEqual(Object.keys(second["new"].variants), ["low", "high"])
 
-  // 第三次：测过了，永久不再发 chat
+  // 第三次：测过了，永久不再发探针
   await plugin.provider.models({ models: {} }, { ...auth, refresh: true })
-  assert.equal(state.chatHits, 2)
+  assert.equal(state.probeHits, 2)
 })
 
 test("端到端：模型旁「测试」或正常对话拿到 200 也算测过，之后不再重复探测", async (t) => {
@@ -388,6 +441,77 @@ test("端到端：模型旁「测试」或正常对话拿到 200 也算测过，
   assert.deepEqual(Object.keys(entry.variants), ["low", "high"])
   assert.equal(entry.rate, 2)
   assert.equal(chatHits, 1)
+})
+
+test("端到端：旧版 learned 记录（有 testedAt、没 probeV）升级后点获取模型会按新探针重测一次", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ms-e2e-legacy-"))
+  const file = path.join(dir, "learned.json")
+  // 旧版探测逻辑写下的结论：说 test/legacy 不是思考模型，也没有 probeV。
+  fs.writeFileSync(file, JSON.stringify({
+    sites: {
+      "modelscope-cn": {
+        models: {
+          "test/legacy": { status: "ok", reasoning: false, modality: "text", testedAt: 1700000000 },
+        },
+      },
+    },
+  }))
+
+  let probeHits = 0
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://x")
+    const send = (body, status = 200) => {
+      res.writeHead(status, { "content-type": "application/json" })
+      res.end(JSON.stringify(body))
+    }
+    if (url.pathname === "/models") {
+      return send({ data: [{ id: "test/legacy", created: 1780000000 }] })
+    }
+    if (url.pathname === "/chat/completions") {
+      let raw = ""
+      req.on("data", (chunk) => { raw += chunk })
+      req.on("end", () => {
+        probeHits++
+        return send({ error: { message: "reasoning_effort must be one of: 'low', 'high'" } }, 400)
+      })
+      return
+    }
+    send({ Code: 404, Message: "not found" }, 404)
+  })
+  const site = await listen(server)
+  process.env.MODELSCOPE_CN_SITE_URL = site
+  process.env.MODELSCOPE_CN_API_BASE = site
+  t.after(() => {
+    delete process.env.MODELSCOPE_CN_SITE_URL
+    delete process.env.MODELSCOPE_CN_API_BASE
+    _resetLearned()
+    server.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  _setLearnedPath(file)
+  _internal.resetLive()
+  _internal.resetModelsCache()
+  const plugin = await _internal.makePlugin(CN)({})
+  const auth = { auth: { type: "api", key: TOKEN } }
+
+  // 升级后自动列模型不花魔粒：还没重测前照旧显示旧结论
+  const before = await plugin.provider.models({ models: {} }, auth)
+  assert.equal(probeHits, 0)
+  assert.equal(before.legacy.capabilities.reasoning, false)
+
+  // 老用户升级后第一次点「获取模型」：没有 probeV 的旧记录按新探针重测一次（400 枚举，0 魔粒）
+  const after = await plugin.provider.models({ models: {} }, { ...auth, refresh: true })
+  assert.equal(probeHits, 1)
+  assert.equal(after.legacy.capabilities.reasoning, true)
+  assert.deepEqual(Object.keys(after.legacy.variants), ["low", "high"])
+  const saved = loadLearned().sites["modelscope-cn"].models["test/legacy"]
+  assert.equal(saved.probeV, 2)
+  assert.equal(saved.reasoning, true)
+
+  // 有了当前版本 probeV：再点也不探了
+  await plugin.provider.models({ models: {} }, { ...auth, refresh: true })
+  assert.equal(probeHits, 1)
 })
 
 test("端到端：令牌被拒时，签到和用量都把账号标成需要重新登录", async (t) => {

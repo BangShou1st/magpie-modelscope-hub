@@ -13,8 +13,9 @@
 //   /v1/models                      列表              免费
 //   模型页 /api/v1/models/<id>       pipeline、模型卡  免费
 //   仓库 config.json                声明窗口          免费
-//   POST /chat/completions          能不能调、思考     1 次调用
-//   非法 reasoning_effort 的 400     档位枚举          免费（不计费）
+//   带 reasoning_effort 的 chat      能不能调、思考、档位 见下
+//     · 思考模型：网关回 400 + 档位枚举（没走到推理）      免费（不计费）
+//     · 非思考模型：忽略该字段回 200（就是原来那次探活）    1 次调用
 //   超限请求                         真实窗口          免费（被拒不扣魔粒）
 //
 // 令牌从 magpie 的 plugin-auth.json 读（--auth 可以指别处）。没有令牌时
@@ -26,6 +27,7 @@ import { fileURLToPath } from "node:url"
 import { AI, CN } from "../src/sites.mjs"
 import { displayName } from "../src/catalog.mjs"
 import { effortsFrom, effortsFromError } from "../src/efforts.mjs"
+import { reasoningInBody } from "../src/probe.mjs"
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const UA = "magpie-modelscope-hub-sync"
@@ -145,18 +147,18 @@ function modalityFrom(pipeline, readme) {
   return "text"
 }
 
-// 模型卡里写的档位由 src/efforts.mjs 解析（运行时 enrich 也用同一份规则）。
-// 网关对非法的 reasoning_effort 会直接回一份合法枚举，而且是每个模型各自的
-// schema，比从模型卡里正则可可靠得多：
+// 档位从网关 400 的枚举里读（具体文案解析在 src/efforts.mjs，运行时同一套），
+// 每个模型 schema 不同，比从模型卡里正则可可靠得多：
 //   Qwen3.8-Flash-Next → none/minimal/low/medium/high/xhigh/max（没有 off）
 //   Qwen4              → 上面这份多一个 off
-// 探针本身是 400，不计费；模型卡那套正则只当兜底。
-async function effortMenu(profile, token, id) {
-  const probe = await chat(profile, token, id, { max_tokens: 8, reasoning_effort: "__probe__" })
-  if (probe.status !== 400) return null
-  const found = effortsFromError(probe.error)
-  return found.length ? found : null
-}
+// 模型卡那套正则只当兜底。
+//
+// 统一探针：一次 max_tokens: 4 且带非法 reasoning_effort: "__probe__" 的 chat
+// 同时回答「能不能调、是不是思考模型、有哪些档位」——
+//   - 思考模型：网关校验不过，回 400 + 合法档位枚举（没走到推理，0 魔粒）。
+//     能回枚举说明请求已经路由到某个 provider 并校验了参数，算 ok。
+//   - 非思考模型：忽略这个字段，照常回 200（就是原来那次探活调用，1–2 魔粒）。
+// 不再单独再打一次 400 探针。
 
 // 名字里写死窗口的（MiniMax-M1-80k），config 往往是外推位置，名字更可信。
 function namedContext(id) {
@@ -180,16 +182,21 @@ async function chat(profile, token, id, extra = {}) {
     try {
       json = JSON.parse(text)
     } catch {}
-    const message = json?.choices?.[0]?.message
     return {
       status: res.status,
       ms: Date.now() - t0,
-      reasoning: Boolean(message?.reasoning_content) || Boolean(json?.usage?.completion_tokens_details?.reasoning_tokens),
-      error: String(json?.error?.message ?? (res.ok ? "" : text)).slice(0, 200),
+      reasoning: reasoningInBody(json),
+      error: String(json?.error?.message ?? (res.ok ? "" : text)).slice(0, 2000),
     }
   } catch (err) {
     return { status: 0, ms: Date.now() - t0, reasoning: false, error: `EXC ${err?.message ?? err}` }
   }
+}
+
+async function probeModel(profile, token, id) {
+  const probe = await chat(profile, token, id, { max_tokens: 4, reasoning_effort: "__probe__" })
+  const efforts = probe.status === 400 ? effortsFromError(probe.error) : []
+  return { ...probe, efforts, reasoning: efforts.length ? true : probe.reasoning }
 }
 
 function statusFromProbe(probe, modality) {
@@ -197,6 +204,7 @@ function statusFromProbe(probe, modality) {
   // 请求去敲它了，不代表模型没了。标 unknown，别把它从画图入口摘掉。
   if (modality === "image") return "unknown"
   const msg = probe.error || ""
+  if (probe.efforts?.length) return "ok"
   if (probe.status === 200) return "ok"
   if (probe.status === 429) return "limited"
   if (probe.status === 404) return "gone"
@@ -305,7 +313,7 @@ for (const { profile, key, label } of sites) {
       continue
     }
 
-    const probe = await chat(profile, token, id)
+    const probe = await probeModel(profile, token, id)
     const status = statusFromProbe(probe, record.modality)
     // 429 只是这一刻挤爆，模型本身还在：它上一次测出来的思考能力和档位
     // 仍然有效，别因为一次限流就把选择器上的强度选择抹掉。
@@ -322,8 +330,7 @@ for (const { profile, key, label } of sites) {
     if (status === "ok") {
       if (record.reasoning) {
         // 网关自己报的枚举优先，模型卡那套正则只当拿不到枚举时的兜底。
-        const menu = await effortMenu(profile, token, id)
-        const candidates = menu ?? effortsFrom(meta.readme)
+        const candidates = probe.efforts.length ? probe.efforts : effortsFrom(meta.readme)
         if (candidates.length) record.efforts = candidates
         else delete record.efforts
       } else {

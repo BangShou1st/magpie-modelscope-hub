@@ -9,7 +9,7 @@ import { beijingDay, bucketize, nextBeijingReset, summarize, vendorTime } from "
 import { usageCard } from "../src/usage.mjs"
 import { fallbackEntries, modelEntry, publicModelId } from "../src/models.mjs"
 import { _setCatalog, displayName, entryOf, listedInCatalog, loadCatalog, rateOf, statusFromValue } from "../src/catalog.mjs"
-import { _resetLearned, _setLearnedPath, applyLearned, isTested, loadLearned, rememberLearned } from "../src/learned.mjs"
+import { _resetLearned, _setLearnedPath, applyLearned, isTested, loadLearned, needsProbe, rememberLearned } from "../src/learned.mjs"
 import { rateFromTiers } from "../src/rates.mjs"
 import { effortsFrom, effortsFromError } from "../src/efforts.mjs"
 import { ModelScopeAiPlugin, ModelScopeCnPlugin, _internal } from "../index.mjs"
@@ -306,6 +306,33 @@ test("effortsFromError 读网关 400 的档位枚举，顺序固定", () => {
   assert.deepEqual(effortsFromError("some other 400"), [])
 })
 
+test("effortsFromError 认各家 400 文案（DeepSeek / 星尘 / pydantic / MiniMax），ultra 不收", () => {
+  // DeepSeek / Qwen：must be one of: 'none', … 'ultra' —— ultra 是 Magpie 的 Codex 专用档，折成 max 发，不列
+  assert.deepEqual(
+    effortsFromError("'reasoning_effort' must be one of: 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'"),
+    ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+  )
+  // 星尘 aipaas：message 是嵌套 JSON 字符串，reasoning_effort仅支持"none"/.../"xhigh"
+  assert.deepEqual(
+    effortsFromError('{"path":"/aipaas/lm/api/plan/v1/chat/completions","message":"reasoning_effort仅支持\\"none\\"/\\"minimal\\"/\\"low\\"/\\"medium\\"/\\"high\\"/\\"max\\"/\\"xhigh\\"","httpStatus":400}'),
+    ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+  )
+  // 星尘 pydantic：Input should be 'none', … or 'max'
+  assert.deepEqual(
+    effortsFromError(`1 validation error:\n  {'type': 'literal_error', 'loc': 'body.reasoning_effort', 'msg': "Input should be 'none', 'minimal', 'low', 'medium', 'high', 'xhigh' or 'max'", 'input': '__probe__'}`),
+    ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+  )
+  // MiniMax：(allowed: low, medium, high, xhigh, max)
+  assert.deepEqual(
+    effortsFromError('invalid params, invalid reasoning_effort: "__probe__" (allowed: low, medium, high, xhigh, max) (2013)'),
+    ["low", "medium", "high", "xhigh", "max"],
+  )
+})
+
+test("effortsFrom 模型卡兜底也不收 ultra", () => {
+  assert.deepEqual(effortsFrom("supports `reasoning_effort`: `high`, `ultra`, `off`"), ["off", "high"])
+})
+
 test("learned 缓存只补 catalog 的空字段，不覆盖 sync 的结论", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ms-learned-"))
   t.after(() => {
@@ -369,6 +396,26 @@ test("learned 老数据迁移：只有真正测到过的才补永久标记，计
   assert.equal(typeof saved["new/ok"].testedAt, "number")
   assert.equal("rateTried" in saved["new/ok"], false)
   assert.equal("checked" in saved["new/ok"], false)
+})
+
+test("needsProbe：没有 probeV 的旧结论要重测，当前版本 probeV 的不再探", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ms-learned-probe-"))
+  t.after(() => {
+    _resetLearned()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  _setLearnedPath(path.join(dir, "learned.json"))
+  rememberLearned("modelscope-cn", "new/none", { status: "ok", testedAt: 111 })
+  rememberLearned("modelscope-cn", "new/v1", { status: "ok", testedAt: 111, probeV: 1 })
+  rememberLearned("modelscope-cn", "new/v2", { status: "ok", testedAt: 111, probeV: 2 })
+  assert.equal(needsProbe("modelscope-cn", "new/unknown"), true)
+  assert.equal(needsProbe("modelscope-cn", "new/none"), true)
+  assert.equal(needsProbe("modelscope-cn", "new/v1"), true)
+  assert.equal(needsProbe("modelscope-cn", "new/v2"), false)
+  // probeV 要落盘（不然重启后又当成旧记录重测）
+  _resetLearned()
+  _setLearnedPath(path.join(dir, "learned.json"))
+  assert.equal(loadLearned().sites["modelscope-cn"].models["new/v2"].probeV, 2)
 })
 
 test("listedInCatalog 只认 catalog.json 原本的 id，learned 补进来的不算", (t) => {

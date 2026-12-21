@@ -5,14 +5,18 @@
 // 保存供应商等）永远不花魔粒：不发 chat、不探档位、不轮询账单。
 //
 // 只有用户主动点「获取模型 / 重新获取模型」时，Magpie 才会给钩子传
-// refresh: true。这时对 catalog 里没有、且从未真正测过（learned 里没有
-// testedAt）的模型并发做一次探测：
+// refresh: true。这时对 catalog 里没有、且 learned 里没有当前版本 probeV
+// 结论的模型（没测过，或旧版探测逻辑留下的结论）并发做一次探测：
 //   - 两个免费 GET：模型页 pipeline、仓库 config.json 的声明窗口
-//   - 一次 max_tokens: 4 的最小 chat（1–2 魔粒），判断能不能调、是不是思考模型
-//   - 只有 HTTP 200 才算测到，立刻写入 testedAt；之后永久不再测
-//   - 同一笔 chat 前后读账单算出倍率（免费 GET）
-//   - 思考模型再发一次非法 reasoning_effort 的 400 请求拿档位枚举（不扣费）
-//   - 超时/断网/401/429/400/5xx 没真正测到，不写标记，下次手动获取再试
+//   - 一次 max_tokens: 4 且带非法 reasoning_effort: "__probe__" 的 chat，同时
+//     回答三件事：能不能调、是不是思考模型、有哪些档位 ——
+//       · 思考模型：网关参数校验不过，回 400 + 合法档位枚举（没走到推理，
+//         0 魔粒）；这个 400 就说明请求已经路由到 provider 并校验了参数，算 ok
+//       · 非思考模型：忽略这个字段，照常回 200（就是原本探活要花的那次
+//         最小 chat，1–2 魔粒）
+//   - 拿到明确结论（200 或 400 枚举）才写 testedAt + probeV；之后永久不再测
+//   - 只有 200 那一笔扣了魔粒，前后读账单算倍率；400 枚举没有倍率可读
+//   - 超时/断网/401/429/5xx/其它 400 没结论，不写标记，下次手动获取再试
 //
 // 不设「每次最多测几个」的上限：一次点击把所有未测新模型全部发起。每个
 // 完成一个就落盘一个；Magpie 20 秒等待过后剩下的仍在插件进程里跑完，下次
@@ -23,9 +27,10 @@
 
 import { PATHS, TIMEOUT_MS, UA, apiBase, siteBase } from "./sites.mjs"
 import { expiredError, ledgerTiers } from "./net.mjs"
-import { applyLearned, isTested, rememberLearned } from "./learned.mjs"
+import { applyLearned, isTested, needsProbe, rememberLearned, PROBE_VERSION } from "./learned.mjs"
 import { RATE_POLLS, RATE_POLL_MS, rateFromTiers } from "./rates.mjs"
 import { effortsFrom, effortsFromError } from "./efforts.mjs"
+import { reasoningInBody, reasoningInText } from "./probe.mjs"
 import {
   contextOf,
   displayName,
@@ -259,34 +264,6 @@ function factsFrom(metaValue, configValue) {
   return { patch, readme }
 }
 
-function hasReasoningFields(body) {
-  const choice = body?.choices?.[0]
-  const message = choice?.message ?? choice?.delta
-  if (typeof message?.reasoning_content === "string" && message.reasoning_content.length) return true
-  if (typeof message?.reasoning === "string" && message.reasoning.length) return true
-  return Number(body?.usage?.completion_tokens_details?.reasoning_tokens) > 0
-}
-
-function reasoningFromText(text) {
-  if (!text) return false
-  const trimmed = text.trim()
-  if (trimmed.startsWith("{")) {
-    try {
-      return hasReasoningFields(JSON.parse(trimmed))
-    } catch {}
-  }
-  for (const line of text.split(/\r?\n/)) {
-    const raw = line.trim()
-    if (!raw.startsWith("data:")) continue
-    const payload = raw.slice(5).trim()
-    if (!payload || payload === "[DONE]") continue
-    try {
-      if (hasReasoningFields(JSON.parse(payload))) return true
-    } catch {}
-  }
-  return false
-}
-
 function cancelBody(response) {
   try {
     response?.body?.cancel?.().catch?.(() => {})
@@ -296,6 +273,8 @@ function cancelBody(response) {
 // 推理接口自己返回了 200：用户已经真实花了魔粒，这就是「测到了」。
 // 不管入口是「获取模型」还是模型旁的「测试」/正常对话，都只记这一次；
 // 免费 GET 的窗口与模态、响应里的 reasoning 和免费 400 枚举的档位随后补齐。
+// 响应里能看出思考的，顺便把 probeV 记上（已拿到确定结论）；看不出来的
+// 不额外花钱去问，留给下次点「获取模型」时用统一探针补测。
 export function needsCallLearning(profileId, id) {
   const raw = String(id || "")
   return Boolean(raw) && !listedInCatalog(profileId, raw) && !isTested(profileId, raw)
@@ -328,7 +307,7 @@ export function noteSuccessfulCall(profile, id, token, response, beforePromise) 
       metaRes.status === "fulfilled" ? metaRes.value : null,
       configRes.status === "fulfilled" ? configRes.value : null,
     )
-    const reasoning = textRes.status === "fulfilled" ? reasoningFromText(textRes.value) : false
+    const reasoning = textRes.status === "fulfilled" ? reasoningInText(textRes.value) : false
     const patch = { ...facts.patch }
     if (reasoning) patch.reasoning = true
     if (Object.keys(patch).length) rememberLearned(profile.id, modelId, patch)
@@ -343,6 +322,7 @@ export function noteSuccessfulCall(profile, id, token, response, beforePromise) 
     if (reasoning) {
       const efforts = menu ?? (facts.readme ? effortsFrom(facts.readme) : [])
       if (efforts.length) extra.efforts = efforts
+      extra.probeV = PROBE_VERSION
     }
     if (Object.keys(extra).length) rememberLearned(profile.id, modelId, extra)
   })().catch(() => {}).finally(() => {
@@ -352,14 +332,24 @@ export function noteSuccessfulCall(profile, id, token, response, beforePromise) 
   return job
 }
 
-// 一次最小请求，回答「这个新 id 现在能不能调、是不是思考模型」。
-// extra 可以带 reasoning_effort: "__probe__"，让网关用 400 回一份档位枚举。
-async function probeAlive(profile, id, token, extra = {}) {
+// 一次最小请求，同时回答「这个新 id 现在能不能调、是不是思考模型、有哪些
+// 档位」。请求体固定带一个非法的 reasoning_effort: "__probe__"：
+//   - 思考模型：网关参数校验不过，回 400 + 合法档位枚举（没走到推理，0 魔粒）；
+//     能回枚举说明已经路由到某个 provider 并校验了参数，按 ok 记
+//   - 非思考模型：忽略这个字段，照常回 200（就是原本探活要花的那次最小 chat）
+//   - 401/403 denied、404 gone、429 limited、其余 400 unsupported
+// charged 表示这一笔真的扣了魔粒（200），后面才去读账单算倍率。
+async function probeAlive(profile, id, token) {
   try {
     const res = await fetch(`${apiBase(profile)}/chat/completions`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "user-agent": UA },
-      body: JSON.stringify({ model: id, messages: [{ role: "user", content: "ok" }], max_tokens: 4, ...extra }),
+      body: JSON.stringify({
+        model: id,
+        messages: [{ role: "user", content: "ok" }],
+        max_tokens: 4,
+        reasoning_effort: "__probe__",
+      }),
       signal: AbortSignal.timeout(ENRICH_TIMEOUT_MS),
     })
     const text = await res.text().catch(() => "")
@@ -368,13 +358,7 @@ async function probeAlive(profile, id, token, extra = {}) {
       try {
         body = JSON.parse(text)
       } catch {}
-      // 正常非流式回答在 choice.message；魔搭部分新模型会返回 choice.delta 形态。
-      const choice = body?.choices?.[0]
-      const message = choice?.message ?? choice?.delta
-      return {
-        status: "ok",
-        reasoning: Boolean(message?.reasoning_content) || Boolean(body?.usage?.completion_tokens_details?.reasoning_tokens),
-      }
+      return { status: "ok", reasoning: reasoningInBody(body), efforts: [], charged: true }
     }
     if (res.status === 401 || res.status === 403) return { status: "denied" }
     if (res.status === 404) return { status: "gone" }
@@ -385,6 +369,8 @@ async function probeAlive(profile, id, token, extra = {}) {
       try {
         error = JSON.parse(text)?.error?.message || text
       } catch {}
+      const efforts = effortsFromError(String(error))
+      if (efforts.length) return { status: "ok", reasoning: true, efforts, charged: false }
       return { status: "unsupported", error: String(error).slice(0, 500) }
     }
     return null
@@ -393,8 +379,8 @@ async function probeAlive(profile, id, token, extra = {}) {
   }
 }
 
-// 对一个从未测过的模型做一次完整探测。只有 chat 返回 200 才落 testedAt；
-// 之后读账单/拿档位都是免费的，失败也只是少两个字段，不会重测。
+// 对一个需要（重新）探测的模型跑一次统一探针。拿到明确结论（200 或 400 档位
+// 枚举）才落 testedAt + probeV；之后不再探。200 那一笔才去读账单算倍率。
 async function probeNewModel(profile, id, token) {
   const base = siteBase(profile)
   const [meta, config, before] = await Promise.allSettled([
@@ -408,45 +394,36 @@ async function probeNewModel(profile, id, token) {
     config.status === "fulfilled" ? config.value : null,
   )
   const patch = { ...facts.patch }
-  const readme = facts.readme
 
   const probe = await probeAlive(profile, id, token)
   if (!probe || probe.status !== "ok") return
 
-  // 真正测到了（这次 chat 已扣魔粒）：先落盘永久标记，后面免费步骤即使
-  // 失败或进程退出，这个模型也算测过，不会再花第二次。
+  // 400 枚举（0 魔粒）或 200 都算测到了：先落盘永久标记 + 版本号，后面免费步骤
+  // 即使失败或进程退出，这个模型也算测过，不会再花第二次。
+  const efforts = probe.reasoning
+    ? (probe.efforts.length ? probe.efforts : (facts.readme ? effortsFrom(facts.readme) : []))
+    : []
   patch.status = "ok"
   patch.reasoning = probe.reasoning
+  patch.efforts = efforts
   patch.testedAt = Date.now()
+  patch.probeV = PROBE_VERSION
   rememberLearned(profile.id, id, patch)
 
-  // 同一笔 chat 的前后账单差算倍率；思考模型并行探档位枚举。
-  const rateTask =
-    before.status === "fulfilled" && before.value
-      ? pollRate(profile, token, before.value)
-      : null
-  const menuTask = probe.reasoning ? effortMenu(profile, id, token) : null
-  const [measured, menu] = await Promise.all([rateTask, menuTask])
-
-  const extra = {}
-  if (measured) {
-    extra.rate = measured.rate
-    extra.rateTier = measured.tier
-  }
-  const efforts = probe.reasoning
-    ? (menu ?? (readme ? effortsFrom(readme) : []))
-    : []
-  if (efforts.length) extra.efforts = efforts
-  if (Object.keys(extra).length) rememberLearned(profile.id, id, extra)
+  // 只有 200 那一笔真的扣了魔粒，才有前后账单差可读；400 枚举没花钱，也就
+  // 没有倍率——留给之后真实调用时补，或发版前 npm run rate 批量测。
+  if (!probe.charged) return
+  if (before.status !== "fulfilled" || !before.value) return
+  const measured = await pollRate(profile, token, before.value)
+  if (measured) rememberLearned(profile.id, id, { rate: measured.rate, rateTier: measured.tier })
 }
 
-// 对思考模型发一个非法的 reasoning_effort，网关回 400 + 合法枚举。
-// 这个请求不计费；拿不到枚举就返回 null，交给模型卡兜底。
+// 给已知的思考模型要一份档位枚举（发带非法 reasoning_effort 的探针，网关回
+// 400 枚举、不扣费）。拿不到枚举就返回 null，交给模型卡兜底。
 async function effortMenu(profile, id, token) {
-  const probe = await probeAlive(profile, id, token, { max_tokens: 8, reasoning_effort: "__probe__" })
-  if (!probe || probe.status !== "unsupported" || !probe.error) return null
-  const found = effortsFromError(probe.error)
-  return found.length ? found : null
+  const probe = await probeAlive(profile, id, token)
+  if (!probe || probe.status !== "ok" || !probe.reasoning) return null
+  return probe.efforts.length ? probe.efforts : null
 }
 
 async function pollRate(profile, token, before) {
@@ -465,9 +442,10 @@ async function pollRate(profile, token, before) {
   return null
 }
 
-// 这次手动获取模型要测哪些：catalog 原文件里没有、learned 里也没有 testedAt。
+// 这次手动获取模型要测哪些：catalog 原文件里没有，且 learned 里没有当前版本
+// probeV 结论的（没测过，或旧版探测逻辑留下的结论要按新探针重测一次）。
 function untestedIds(profileId, rows) {
-  return rows.filter((m) => !listedInCatalog(profileId, m.id) && !isTested(profileId, m.id))
+  return rows.filter((m) => !listedInCatalog(profileId, m.id) && needsProbe(profileId, m.id))
 }
 
 export async function modelsFor(profile, providerModels, auth, signal, opts = {}) {
