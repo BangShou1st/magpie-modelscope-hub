@@ -26,6 +26,11 @@ const OFF = "off"
 // reasoning_effort 的探针 + 多家 400 文案解析。抬它会让旧 learned 记录自动重测。
 export const PROBE_VERSION = 2
 
+// 画图模型（catalog.drawers / learned.media）的发现逻辑版本。 /v1/models
+// 不列文生图模型，只能从魔搭模型库 + 模型页的 API-Inference 信息里找。
+// 改过筛选/读取方式就抬它，用户下次列模型时会重新发现一次（全程免费）。
+export const DRAWER_VERSION = 1
+
 const FIELDS = new Set([
   "name",
   "modality",
@@ -74,6 +79,39 @@ function normalizeStored(patch) {
   return Object.keys(out).length ? out : null
 }
 
+// 画图模型记录：发现时写进 learned.json 的 sites.<id>.media，字段很少：
+//   { id: "Qwen/Qwen-Image", kind: "txt2img", edit: false, rate: 2, tier: "ultra", tasks: [...] }
+function normalizeDrawer(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const id = String(raw.id || "").trim()
+  if (!id) return null
+  const out = { id, kind: raw.kind === "img2img" ? "img2img" : "txt2img", edit: raw.edit === true }
+  if (typeof raw.rate === "number" && Number.isFinite(raw.rate) && raw.rate > 0) out.rate = raw.rate
+  if (typeof raw.tier === "string" && raw.tier) out.tier = raw.tier
+  if (Array.isArray(raw.tasks)) {
+    const tasks = raw.tasks.filter((t) => typeof t === "string" && t)
+    if (tasks.length) out.tasks = tasks
+  }
+  return out
+}
+
+function normalizeMedia(media) {
+  if (!media || typeof media !== "object" || Array.isArray(media)) return null
+  if (!Array.isArray(media.drawers)) return null
+  const drawers = []
+  const seen = new Set()
+  for (const raw of media.drawers) {
+    const d = normalizeDrawer(raw)
+    if (!d || seen.has(d.id)) continue
+    seen.add(d.id)
+    drawers.push(d)
+  }
+  const version = Number.isFinite(media.version) ? Number(media.version) : 0
+  const scannedAt = Number.isFinite(media.scannedAt) && media.scannedAt > 0 ? Number(media.scannedAt) : 0
+  if (!drawers.length && !scannedAt) return null
+  return { version, scannedAt, drawers }
+}
+
 function writeLearned(file, learned) {
   if (!file) return
   try {
@@ -97,13 +135,19 @@ export function loadLearned() {
     if (body && typeof body === "object" && body.sites && typeof body.sites === "object") {
       const sites = {}
       for (const [providerId, site] of Object.entries(body.sites)) {
-        if (!site || typeof site !== "object" || !site.models || typeof site.models !== "object") continue
-        const models = {}
-        for (const [id, patch] of Object.entries(site.models)) {
-          const normalized = normalizeStored(patch)
-          if (normalized) models[id] = normalized
+        if (!site || typeof site !== "object") continue
+        const entry = {}
+        if (site.models && typeof site.models === "object") {
+          const models = {}
+          for (const [id, patch] of Object.entries(site.models)) {
+            const normalized = normalizeStored(patch)
+            if (normalized) models[id] = normalized
+          }
+          if (Object.keys(models).length) entry.models = models
         }
-        if (Object.keys(models).length) sites[providerId] = { models }
+        const media = normalizeMedia(site.media)
+        if (media) entry.media = media
+        if (Object.keys(entry).length) sites[providerId] = entry
       }
       cache = { sites }
       // 老版本留下的 limited / rateTried / checked 等字段只保留在内存里不够，
@@ -164,6 +208,33 @@ export function rememberLearned(providerId, id, patch) {
 
 export function learnedOf(providerId, id) {
   return loadLearned().sites?.[providerId]?.models?.[String(id || "")]
+}
+
+// 已发现的画图模型（learned.media）。没发现过返回 null，由调用方回落到
+// catalog.json 里发版时的预缓存。
+export function learnedMedia(providerId) {
+  return loadLearned().sites?.[providerId]?.media ?? null
+}
+
+// 画图模型发现成功才调用：整份替换 + 记 scannedAt；空列表（真的一个都没
+// 找到）也算一次成功发现，但不覆盖已有缓存，免得一次上游抽风把列表清空。
+export function rememberDrawers(providerId, drawers, version = DRAWER_VERSION) {
+  const list = []
+  const seen = new Set()
+  for (const raw of Array.isArray(drawers) ? drawers : []) {
+    const d = normalizeDrawer(raw)
+    if (!d || seen.has(d.id)) continue
+    seen.add(d.id)
+    list.push(d)
+  }
+  if (!list.length) return null
+  const learned = loadLearned()
+  const site = (learned.sites[providerId] ??= {})
+  const media = { version: Number(version) || DRAWER_VERSION, scannedAt: Date.now(), drawers: list }
+  site.media = media
+  const file = learnedFile()
+  if (file) writeLearned(file, learned)
+  return media
 }
 
 // 一个模型是否真的测到过（拿到过明确结论）。测过永久为真，没有过期。

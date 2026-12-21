@@ -31,6 +31,7 @@ import { applyLearned, isTested, needsProbe, rememberLearned, PROBE_VERSION } fr
 import { RATE_POLLS, RATE_POLL_MS, rateFromTiers } from "./rates.mjs"
 import { effortsFrom, effortsFromError } from "./efforts.mjs"
 import { reasoningInBody, reasoningInText } from "./probe.mjs"
+import { drawerOf, drawersFor, prepareDrawers } from "./media.mjs"
 import {
   contextOf,
   displayName,
@@ -145,9 +146,15 @@ function modelName(id, knownName) {
   return idKey(base).includes(idKey(pub)) ? base : displayName(pub)
 }
 
-function modalitiesOf(modality) {
+function modalitiesOf(modality, drawer) {
+  if (drawer) {
+    // 画图模型：文字提示词都要，图生图/改图还要收图。
+    return drawer.edit
+      ? { input: { text: true, image: true }, output: { text: false, image: true }, attachment: true }
+      : { input: { text: true }, output: { text: false, image: true }, attachment: false }
+  }
   if (modality === "image") {
-    return { input: { image: true }, output: { text: false, image: true }, attachment: true }
+    return { input: { text: true, image: true }, output: { text: false, image: true }, attachment: true }
   }
   if (modality === "vision") {
     return { input: { text: true, image: true }, output: { text: true }, attachment: true }
@@ -159,11 +166,13 @@ function modalitiesOf(modality) {
 
 export function modelEntry(profile, id, created) {
   const known = entryOf(profile.id, id)
-  const modality = modalityOf(known)
-  const { input, output, attachment } = modalitiesOf(modality)
+  const drawer = drawerOf(profile.id, id)
+  const modality = drawer || modalityOf(known) === "image" ? "image" : modalityOf(known)
+  const isImage = modality === "image"
+  const { input, output, attachment } = modalitiesOf(modality, drawer)
   const context = contextOf(known)
-  const rate = rateOf(profile, id)
-  const efforts = effortsOf(known)
+  const rate = rateOf(profile, id) ?? (typeof drawer?.rate === "number" && drawer.rate > 0 ? drawer.rate : undefined)
+  const efforts = isImage ? [] : effortsOf(known)
   const dead = isListedDead(profile.id, id) || statusFromValue(known?.status) === "deprecated"
   const pub = publicModelId(id)
   return {
@@ -173,19 +182,19 @@ export function modelEntry(profile, id, created) {
     api: { id, url: apiBase(profile), npm: "@ai-sdk/openai-compatible" },
     status: dead ? "deprecated" : "active",
     // 窗口：实测值 > 仓库声明值 > 128K。dsh 按「窗口 − 72K」当压缩阈值，
-    // 报小了会把 1M 的对话在 5 万令牌处就压掉。
-    limit: { context: context ?? 128000, output: 8192 },
+    // 报小了会把 1M 的对话在 5 万令牌处就压掉。画图模型没有对话窗口。
+    limit: isImage ? { context: context ?? 0, output: 0 } : { context: context ?? 128000, output: 8192 },
     // 计费是魔粒按次扣，不按 token，所以成本字段报 0（和上游两个插件一致）。
     cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
     options: {},
     headers: {},
     capabilities: {
-      temperature: true,
+      temperature: !isImage,
       // 只信实测：/models 回不了「这是不是思考模型」，猜一个 true 会让用户
       // 在非思考模型上看到强度选择器，选了也不生效。
-      reasoning: known?.reasoning === true,
+      reasoning: !isImage && known?.reasoning === true,
       attachment,
-      toolcall: true,
+      toolcall: !isImage,
       input,
       output,
       interleaved: false,
@@ -194,9 +203,11 @@ export function modelEntry(profile, id, created) {
     // 推理强度：sync 或手动探测从网关 400 枚举里读出来的，模型卡只兜底。
     // 空对象表示「这个模型没有分档」，不是「还没做」。
     variants: Object.fromEntries(efforts.map((e) => [e, { reasoningEffort: e }])),
-    // 魔粒倍率：调一次扣多少魔粒，只写实测过的。magpie 的模型选择器会把它
-    // 画成「2×」这样的标签。
+    // 魔粒倍率：调一次扣多少魔粒，只写实测过的（画图模型是发现时的每次成本）。
+    // magpie 的模型选择器会把它画成「2×」这样的标签。
     ...(rate !== undefined ? { rate } : {}),
+    // 画图模型在模型旁标一下是文生图还是也能改图 / 只能图生图。
+    ...(drawer ? { tag: drawer.kind === "img2img" ? "图生图/改图" : drawer.edit ? "文生图/改图" : "文生图" } : {}),
   }
 }
 
@@ -206,16 +217,16 @@ export function modelEntry(profile, id, created) {
 // 换个账号或绑定阿里云之后直接可用。
 export function fallbackEntries(profile) {
   applyLearned(loadCatalog())
-  const ids = uniquePublicIds(
-    profile.id,
-    Object.keys(siteModels(profile.id)).filter((id) => {
-      const status = entryOf(profile.id, id)?.status
-      // blocked：这个账号调不动（换账号能好）；error：上次探活没结论。
-      // 两类都不算「确认可调」，不进兜底。
-      if (status === "denied" || status === "blocked" || status === "error") return false
-      return statusFromValue(status) === "active" && !isListedDead(profile.id, id)
-    }),
-  )
+  const chatIds = Object.keys(siteModels(profile.id)).filter((id) => {
+    const status = entryOf(profile.id, id)?.status
+    // blocked：这个账号调不动（换账号能好）；error：上次探活没结论。
+    // 两类都不算「确认可调」，不进兜底。
+    if (status === "denied" || status === "blocked" || status === "error") return false
+    return statusFromValue(status) === "active" && !isListedDead(profile.id, id)
+  })
+  // 画图模型不在 /v1/models 里，来自发现缓存或 catalog.json 的预缓存。
+  const drawerIds = drawersFor(profile.id).map((d) => d.id)
+  const ids = uniquePublicIds(profile.id, [...new Set([...chatIds, ...drawerIds])])
   return Object.fromEntries(
     ids.map((id) => {
       const entry = modelEntry(profile, id, undefined)
@@ -454,6 +465,10 @@ export async function modelsFor(profile, providerModels, auth, signal, opts = {}
   const key = auth?.type === "api" ? String(auth.key || "").trim() : ""
   if (!key) return fallback
 
+  // 和 /v1/models 并行：点「重新获取模型」时重新发现画图模型；平时只第一次
+  // 补一次。全程免费、不花魔粒，也不影响下面聊天模型的探测逻辑。
+  const drawerTask = prepareDrawers(profile, { refresh: opts?.refresh === true, signal }).catch(() => null)
+
   let rows
   try {
     const res = await fetch(`${apiBase(profile)}${PATHS.models}`, {
@@ -488,10 +503,18 @@ export async function modelsFor(profile, providerModels, auth, signal, opts = {}
       }
       pending.push(job)
     }
-    if (pending.length) {
-      await Promise.allSettled(pending)
-      applyLearned(loadCatalog())
-    }
+    await Promise.allSettled([...pending, drawerTask])
+    applyLearned(loadCatalog())
+  } else {
+    await drawerTask
+  }
+
+  // 画图模型不在 /v1/models 里，补到同一个列表里（同 id 不重复）。
+  const seen = new Set(rows.map((m) => m.id))
+  for (const d of drawersFor(profile.id)) {
+    if (!d?.id || seen.has(d.id)) continue
+    seen.add(d.id)
+    rows.push({ id: d.id })
   }
 
   const byId = new Map(rows.map((m) => [m.id, m]))

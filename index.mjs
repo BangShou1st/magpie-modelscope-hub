@@ -16,6 +16,8 @@ import { dropLive, noteCall, resetLive, usageFor } from "./src/usage.mjs"
 import { resetModelsCache } from "./src/models.mjs"
 import { rateOf } from "./src/catalog.mjs"
 import { requestModel, withCredit, withUsageOption } from "./src/credit.mjs"
+import { drawerOf } from "./src/media.mjs"
+import { drawRequest, isImageRequest } from "./src/images.mjs"
 
 // 魔搭的方块标（models.dev 那份），内联成 data URI：不联网也能画出来。
 const ICON =
@@ -56,9 +58,25 @@ function makePlugin(profile) {
             async fetch(input, init) {
               const headers = new Headers(init?.headers)
               headers.set("authorization", `Bearer ${auth.key}`)
+              if (isImageRequest(input)) {
+                const res = await drawRequest(profile, auth.key, input, { ...init, headers })
+                if (res.status === 200) {
+                  noteCall(profile, auth.key)
+                  return res
+                }
+                if (res.status === 401) return withSignIn(res, "expired")
+                if (res.status === 403) return withSignIn(res, "kept")
+                if (res.status === 402) {
+                  dropLive(profile, auth.key)
+                  return withSignIn(res, "kept")
+                }
+                if (res.status === 429) return withSignIn(res, "kept")
+                return res
+              }
               const prepared = withUsageOption(input, init)
               const model = requestModel(prepared)
-              const rate = rateOf(profile, model)
+              const drawerRate = drawerOf(profile.id, model)?.rate
+              const rate = rateOf(profile, model) ?? (typeof drawerRate === "number" && drawerRate > 0 ? drawerRate : undefined)
               // 新模型第一次真实推理可能来自「测试」按钮或正常对话，不一定是
               // 「获取模型」。这次 200 已经花了魔粒：顺便买前读一次免费账单，
               // 成功后立刻记为已测，并补窗口/模态/思考/倍率/档位。

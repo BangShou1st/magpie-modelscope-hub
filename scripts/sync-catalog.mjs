@@ -28,6 +28,7 @@ import { AI, CN } from "../src/sites.mjs"
 import { displayName } from "../src/catalog.mjs"
 import { effortsFrom, effortsFromError } from "../src/efforts.mjs"
 import { reasoningInBody } from "../src/probe.mjs"
+import { discoverDrawers } from "../src/media.mjs"
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const UA = "magpie-modelscope-hub-sync"
@@ -42,6 +43,7 @@ const valueOf = (f, fallback) => {
 const FREE_ONLY = has("--free")
 const FRESH = has("--fresh")
 const QUIET = has("--quiet")
+const ONLY_DRAWERS = has("--only-drawers")
 const OUT = path.resolve(ROOT, valueOf("--out", "catalog.json"))
 const AUTH = path.resolve(valueOf("--auth", "D:/Magpie/data/plugin-auth.json"))
 const STALE_DAYS = Number(valueOf("--days", "7"))
@@ -273,6 +275,20 @@ for (const { profile, key, label } of sites) {
   const token = tokenFor(auth, key)
   log(`\n== ${label}（${profile.id}）${token ? "" : "  [没有令牌，只拉免费属性]"}`)
 
+  // 画图模型不在 /v1/models 里，从模型库 + API-Inference 信息免费发现一批，
+  // 写进 catalog.json 的 sites.<id>.drawers 作为发版时的预缓存。
+  let drawers = null
+  try {
+    drawers = await discoverDrawers(profile, { signal: AbortSignal.timeout(30000) })
+  } catch {}
+  if (ONLY_DRAWERS) {
+    next.sites[key] = { ...(old.sites?.[key] ?? {}) }
+    if (drawers?.length) next.sites[key].drawers = drawers
+    flush()
+    log(`  画图模型 ${drawers?.length ?? 0} 个`)
+    continue
+  }
+
   let ids
   try {
     ids = await listIds(profile)
@@ -372,6 +388,11 @@ for (const { profile, key, label } of sites) {
 
   flush()
   log(`  探测 ${probed}，沿用 ${reused}`)
+  if (drawers?.length) {
+    site.drawers = drawers
+    flush()
+    log(`  画图模型 ${drawers.length} 个`)
+  }
 }
 
 flush()

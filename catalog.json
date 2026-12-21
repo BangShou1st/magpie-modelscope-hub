@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-04",
+  "updated": "2026-12-21",
   "sites": {
     "modelscope-cn": {
       "models": {
@@ -602,7 +602,143 @@
         }
       },
       "rateNote": "魔粒/次。实测口径：最小请求 + 当天账单 SPEND_CONFIRM 的 model_tier 变化（_probe/rate-sweep.mjs）。只写过测出来的。",
-      "statusNote": "ok=实测可调；limited=429 挤爆；blocked=账号层（令牌无权限/未绑阿里云），换账号可恢复；gone=404；unsupported=上游没部署；unknown=没测过。"
+      "statusNote": "ok=实测可调；limited=429 挤爆；blocked=账号层（令牌无权限/未绑阿里云），换账号可恢复；gone=404；unsupported=上游没部署；unknown=没测过。",
+      "drawers": [
+        {
+          "id": "MusePublic/Qwen-Image-Edit",
+          "kind": "img2img",
+          "edit": true,
+          "rate": 2,
+          "tier": "ultra"
+        },
+        {
+          "id": "Qwen/Qwen-Image-Edit",
+          "kind": "img2img",
+          "edit": true,
+          "rate": 2,
+          "tier": "ultra"
+        },
+        {
+          "id": "MiniMax/MiniMax-H3-Image",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 4,
+          "tier": "ultra_hires_fix_scale_4",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "inclusionAI/Ming-Image-0.2-Design",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen-Image-2.1-Turbo",
+          "kind": "img2img",
+          "edit": true,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "openmoss/MOSS-Image-SFT",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen-Image-2.1",
+          "kind": "txt2img",
+          "edit": true,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "image-to-image"
+          ]
+        },
+        {
+          "id": "krea/Krea-2-Turbo",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Tongyi-MAI/Z-Image-Turbo",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen-Image-Edit-2511",
+          "kind": "img2img",
+          "edit": true,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "image-to-image"
+          ]
+        },
+        {
+          "id": "Tongyi-MAI/Z-Image",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen-Image-2512",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen-Image",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "black-forest-labs/FLUX.2-klein-9B",
+          "kind": "img2img",
+          "edit": true,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "image-to-image"
+          ]
+        }
+      ]
     },
     "modelscope-ai": {
       "models": {
@@ -1138,8 +1274,143 @@
           "rateTier": "ultra",
           "rateChecked": "2026-12-13"
         }
-      }
+      },
+      "drawers": [
+        {
+          "id": "MusePublic/Qwen-Image-Edit",
+          "kind": "img2img",
+          "edit": true,
+          "rate": 2,
+          "tier": "ultra"
+        },
+        {
+          "id": "Qwen/Qwen-Image-Edit",
+          "kind": "img2img",
+          "edit": true,
+          "rate": 2,
+          "tier": "ultra"
+        },
+        {
+          "id": "MiniMax/MiniMax-H3-Image",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 4,
+          "tier": "ultra_hires_fix_scale_4",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen-Image-2.1-Turbo",
+          "kind": "img2img",
+          "edit": true,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen-Image-2.1",
+          "kind": "txt2img",
+          "edit": true,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "image-to-image"
+          ]
+        },
+        {
+          "id": "Tongyi-MAI/Z-Image-Turbo",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen-Image-Edit-2511",
+          "kind": "img2img",
+          "edit": true,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "image-to-image"
+          ]
+        },
+        {
+          "id": "openmoss/MOSS-Image-SFT",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "inclusionAI/Ming-Image-0.2-Design",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen-Image-2512",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "briaai/Fibo-2.0-dev",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Qwen/Qwen-Image",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 2,
+          "tier": "ultra",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "Tongyi-MAI/Z-Image",
+          "kind": "txt2img",
+          "edit": false,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "text-to-image-synthesis"
+          ]
+        },
+        {
+          "id": "briaai/Fibo-2.0-edit-turbo",
+          "kind": "img2img",
+          "edit": true,
+          "rate": 1,
+          "tier": "standard",
+          "tasks": [
+            "image-to-image"
+          ]
+        }
+      ]
     }
-  },
-  "ratesUpdated": "2026-12-13"
+  }
 }
