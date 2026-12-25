@@ -210,6 +210,7 @@ test(
     assert.equal(edit.tag, "图生图/改图")
     assert.equal(learnedMedia(CN.id).version, DRAWER_VERSION)
     assert.equal(drawerOf(CN.id, "Qwen-Image").id, "Qwen/Qwen-Image")
+    assert.equal(drawerOf(CN.id, "Qwen/Qwen-Image-Edit:auto").id, "Qwen/Qwen-Image-Edit")
 
     // 没有 refresh：learned.media 已是最新版本，不该再打模型库
     const again = await modelsFor(CN, undefined, { type: "api", key: "ms-test" }, undefined, {})

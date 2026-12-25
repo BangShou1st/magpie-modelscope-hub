@@ -45,6 +45,20 @@ export const AI = {
 
 export const SITES = [CN, AI]
 
+// API-Inference 现在会给模型额外返回一个带 API-Provider 后缀的别名，如
+// `deepseek-ai/DeepSeek-V4.1-Flash-1214:auto`。`:auto` 不是新模型：它只是让
+// 平台自动选提供方（魔粒或外部 API-Provider）。没有单独测它、也不进目录；
+// 列模型和 sync 都按原 id 处理，别名只在调用时保留，不能当成新模型探测。
+const AUTO_ALIAS = /:auto$/i
+
+export function isAutoAlias(id) {
+  return AUTO_ALIAS.test(String(id || ""))
+}
+
+export function canonicalModelId(id) {
+  return String(id || "").replace(AUTO_ALIAS, "")
+}
+
 // 接口路径：两站同构。
 export const PATHS = {
   loginInfo: "/api/v1/users/login/info",

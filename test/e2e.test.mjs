@@ -11,6 +11,7 @@ import path from "node:path"
 import { CN } from "../src/sites.mjs"
 import { beijingDay } from "../src/net.mjs"
 import { _resetLearned, _setLearnedPath, loadLearned } from "../src/learned.mjs"
+import { _setCatalog } from "../src/catalog.mjs"
 import { _internal } from "../index.mjs"
 
 process.env.MAGPIE_MODELSCOPE_LEARNED = "off"
@@ -278,6 +279,101 @@ test("端到端：签到 → 到账 → 用量卡 → 只有点获取模型才�
   assert.equal(state.modelsHits, 4)
   assert.equal(state.probeHits, 5)
   assert.equal(state.chatHits, 3)
+})
+
+test("端到端：/v1/models 里的 :auto 别名被忽略，不算新模型、不重复、不探测", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ms-e2e-auto-"))
+  const file = path.join(dir, "learned.json")
+  const state = { probeHits: 0, probedModels: [], metaHits: [] }
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://x")
+    const send = (body, status = 200) => {
+      res.writeHead(status, { "content-type": "application/json" })
+      res.end(JSON.stringify(body))
+    }
+    if (url.pathname === "/models") {
+      return send({
+        data: [
+          { id: "test/plain", created: 1780000000 },
+          { id: "test/plain:auto", created: 1780000000 },
+          { id: "test/only:auto", created: 1770000000 },
+        ],
+      })
+    }
+    if (url.pathname === "/api/v1/dolphin/models") {
+      return send({ Data: { Model: { Models: [] } } })
+    }
+    if (url.pathname.startsWith("/api/v1/models/")) {
+      state.metaHits.push(url.pathname)
+      if (url.pathname === "/api/v1/models/test/plain/repo") {
+        return send({ max_position_embeddings: 262144 })
+      }
+      if (url.pathname === "/api/v1/models/test/plain") {
+        return send({
+          Code: 200,
+          Data: { Tasks: [{ Name: "text-generation" }], ReadMeContent: "supports `reasoning_effort`: `low`, `high`" },
+        })
+      }
+      return send({ Code: 404, Message: "not found" }, 404)
+    }
+    if (url.pathname === "/chat/completions") {
+      let raw = ""
+      req.on("data", (chunk) => { raw += chunk })
+      req.on("end", () => {
+        let body = {}
+        try { body = JSON.parse(raw) } catch {}
+        state.probeHits++
+        state.probedModels.push(body.model)
+        if (body.model === "test/plain") {
+          return send({ error: { message: "reasoning_effort must be one of: 'low', 'high'" } }, 400)
+        }
+        return send({ error: { message: "unexpected model " + body.model } }, 400)
+      })
+      return
+    }
+    send({ Code: 404, Message: "not found" }, 404)
+  })
+  const site = await listen(server)
+  process.env.MODELSCOPE_CN_SITE_URL = site
+  process.env.MODELSCOPE_CN_API_BASE = site
+  t.after(() => {
+    delete process.env.MODELSCOPE_CN_SITE_URL
+    delete process.env.MODELSCOPE_CN_API_BASE
+    _resetLearned()
+    _setCatalog(undefined)
+    server.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  _setLearnedPath(file)
+  _setCatalog({ updated: "2026-12-21", sites: { "modelscope-cn": { models: {} } } })
+  _internal.resetLive()
+  _internal.resetModelsCache()
+  const plugin = await _internal.makePlugin(CN)({})
+  const auth = { auth: { type: "api", key: TOKEN } }
+
+  // 自动列模型：只有原 id 一个模型，:auto 既不重复显示也不单独显示
+  const listed = await plugin.provider.models({ models: {} }, auth)
+  assert.deepEqual(Object.keys(listed), ["plain"])
+  assert.equal(listed.plain.id, "plain")
+  assert.equal(listed.plain.api.id, "test/plain")
+  assert.equal(listed.plain.name, "plain")
+  assert.equal(state.probeHits, 0)
+
+  // 点获取模型：只探原 id，不探 test/plain:auto 和只存在 :auto 的模型
+  const fetched = await plugin.provider.models({ models: {} }, { ...auth, refresh: true })
+  assert.deepEqual(Object.keys(fetched), ["plain"])
+  assert.deepEqual(state.probedModels, ["test/plain"])
+  assert.equal(state.probeHits, 1)
+  assert.equal(fetched.plain.limit.context, 262144)
+  assert.equal(fetched.plain.capabilities.reasoning, true)
+  assert.deepEqual(Object.keys(fetched.plain.variants), ["low", "high"])
+  // 模型页/配置请求也只用去掉后缀的原 id
+  assert.ok(state.metaHits.includes("/api/v1/models/test/plain"))
+  assert.equal(state.metaHits.some((p) => p.includes(":auto")), false)
+  // learned 里只按原 id 存，不出现 :auto 或只有 :auto 的模型
+  const saved = loadLearned().sites["modelscope-cn"].models
+  assert.deepEqual(Object.keys(saved), ["test/plain"])
 })
 
 test("端到端：只有明确结论（200 或 400 档位枚举）才算测过；500 不写标记，下次手动获取会再试", async (t) => {

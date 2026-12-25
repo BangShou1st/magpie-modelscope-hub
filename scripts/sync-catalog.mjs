@@ -24,7 +24,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { AI, CN } from "../src/sites.mjs"
+import { AI, CN, isAutoAlias } from "../src/sites.mjs"
 import { displayName } from "../src/catalog.mjs"
 import { effortsFrom, effortsFromError } from "../src/efforts.mjs"
 import { reasoningInBody } from "../src/probe.mjs"
@@ -100,7 +100,11 @@ async function getJson(url, headers) {
 
 async function listIds(profile) {
   const body = await getJson(`${profile.api.replace(/\/+$/, "")}/models`, {})
-  return (body?.data ?? []).map((m) => m?.id).filter((id) => typeof id === "string" && id)
+  // :auto 是 API-Provider 的自动路由别名，不是新模型：忽略，避免目录里多出
+  // 一倍条目、对别名做模型页请求（404）并误花魔粒探测。
+  return (body?.data ?? [])
+    .map((m) => m?.id)
+    .filter((id) => typeof id === "string" && id && !isAutoAlias(id))
 }
 
 // pipeline 标签是「收不收图」唯一可信的来源。实测过：给纯文本的

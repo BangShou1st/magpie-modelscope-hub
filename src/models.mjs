@@ -25,7 +25,7 @@
 // 钩子返回的必须是「完整的 OpenCode 模型形态」：magpie 原样接收钩子的条目，
 // 精简声明会被读成不支持推理、不支持工具、不能看图。
 
-import { PATHS, TIMEOUT_MS, UA, apiBase, siteBase } from "./sites.mjs"
+import { PATHS, TIMEOUT_MS, UA, apiBase, canonicalModelId, isAutoAlias, siteBase } from "./sites.mjs"
 import { expiredError, ledgerTiers } from "./net.mjs"
 import { applyLearned, isTested, needsProbe, rememberLearned, PROBE_VERSION } from "./learned.mjs"
 import { RATE_POLLS, RATE_POLL_MS, rateFromTiers } from "./rates.mjs"
@@ -75,7 +75,7 @@ const idKey = (value) => String(value || "").toLowerCase().replace(/[^\p{L}\p{N}
 // 显示名只留模型名；上游真正要的完整 id 放在 api.id 里，Magpie 发请求前会
 // 用 apiId 把 body 里的 model 换回原始 id。catalog / learned 仍按原始 id 存。
 export function publicModelId(id) {
-  const raw = String(id || "")
+  const raw = canonicalModelId(id)
   const slash = raw.lastIndexOf("/")
   return slash >= 0 ? raw.slice(slash + 1) || raw : raw
 }
@@ -165,21 +165,23 @@ function modalitiesOf(modality, drawer) {
 }
 
 export function modelEntry(profile, id, created) {
-  const known = entryOf(profile.id, id)
-  const drawer = drawerOf(profile.id, id)
+  const rawId = String(id || "")
+  const modelId = canonicalModelId(rawId)
+  const known = entryOf(profile.id, modelId)
+  const drawer = drawerOf(profile.id, modelId)
   const modality = drawer || modalityOf(known) === "image" ? "image" : modalityOf(known)
   const isImage = modality === "image"
   const { input, output, attachment } = modalitiesOf(modality, drawer)
   const context = contextOf(known)
-  const rate = rateOf(profile, id) ?? (typeof drawer?.rate === "number" && drawer.rate > 0 ? drawer.rate : undefined)
+  const rate = rateOf(profile, modelId) ?? (typeof drawer?.rate === "number" && drawer.rate > 0 ? drawer.rate : undefined)
   const efforts = isImage ? [] : effortsOf(known)
-  const dead = isListedDead(profile.id, id) || statusFromValue(known?.status) === "deprecated"
-  const pub = publicModelId(id)
+  const dead = isListedDead(profile.id, modelId) || statusFromValue(known?.status) === "deprecated"
+  const pub = publicModelId(modelId)
   return {
     id: pub,
     providerID: profile.id,
-    name: modelName(id, known?.name),
-    api: { id, url: apiBase(profile), npm: "@ai-sdk/openai-compatible" },
+    name: modelName(modelId, known?.name),
+    api: { id: rawId, url: apiBase(profile), npm: "@ai-sdk/openai-compatible" },
     status: dead ? "deprecated" : "active",
     // 窗口：实测值 > 仓库声明值 > 128K。dsh 按「窗口 − 72K」当压缩阈值，
     // 报小了会把 1M 的对话在 5 万令牌处就压掉。画图模型没有对话窗口。
@@ -287,12 +289,13 @@ function cancelBody(response) {
 // 响应里能看出思考的，顺便把 probeV 记上（已拿到确定结论）；看不出来的
 // 不额外花钱去问，留给下次点「获取模型」时用统一探针补测。
 export function needsCallLearning(profileId, id) {
-  const raw = String(id || "")
+  const raw = canonicalModelId(id)
   return Boolean(raw) && !listedInCatalog(profileId, raw) && !isTested(profileId, raw)
 }
 
 export function noteSuccessfulCall(profile, id, token, response, beforePromise) {
-  const modelId = String(id || "")
+  const rawId = String(id || "")
+  const modelId = canonicalModelId(rawId)
   if (!modelId || listedInCatalog(profile.id, modelId) || isTested(profile.id, modelId)) {
     cancelBody(response)
     return Promise.resolve()
@@ -323,7 +326,8 @@ export function noteSuccessfulCall(profile, id, token, response, beforePromise) 
     if (reasoning) patch.reasoning = true
     if (Object.keys(patch).length) rememberLearned(profile.id, modelId, patch)
 
-    const menuTask = reasoning ? effortMenu(profile, modelId, token) : null
+    // 档位探针必须发实际调用的上游 id（可能带 :auto 后缀）；读模型页和存档用去掉后缀的原 id。
+    const menuTask = reasoning ? effortMenu(profile, rawId || modelId, token) : null
     const [measured, menu] = await Promise.all([rateTask, menuTask])
     const extra = {}
     if (measured) {
@@ -393,10 +397,12 @@ async function probeAlive(profile, id, token) {
 // 对一个需要（重新）探测的模型跑一次统一探针。拿到明确结论（200 或 400 档位
 // 枚举）才落 testedAt + probeV；之后不再探。200 那一笔才去读账单算倍率。
 async function probeNewModel(profile, id, token) {
+  const rawId = String(id || "")
+  const modelId = canonicalModelId(rawId)
   const base = siteBase(profile)
   const [meta, config, before] = await Promise.allSettled([
-    getJson(`${base}/api/v1/models/${id}`),
-    getJson(`${base}/api/v1/models/${id}/repo?Revision=master&FilePath=config.json`),
+    getJson(`${base}/api/v1/models/${modelId}`),
+    getJson(`${base}/api/v1/models/${modelId}/repo?Revision=master&FilePath=config.json`),
     ledgerTiers(profile, token, AbortSignal.timeout(3000)),
   ])
 
@@ -406,7 +412,7 @@ async function probeNewModel(profile, id, token) {
   )
   const patch = { ...facts.patch }
 
-  const probe = await probeAlive(profile, id, token)
+  const probe = await probeAlive(profile, rawId, token)
   if (!probe || probe.status !== "ok") return
 
   // 400 枚举（0 魔粒）或 200 都算测到了：先落盘永久标记 + 版本号，后面免费步骤
@@ -419,14 +425,14 @@ async function probeNewModel(profile, id, token) {
   patch.efforts = efforts
   patch.testedAt = Date.now()
   patch.probeV = PROBE_VERSION
-  rememberLearned(profile.id, id, patch)
+  rememberLearned(profile.id, modelId, patch)
 
   // 只有 200 那一笔真的扣了魔粒，才有前后账单差可读；400 枚举没花钱，也就
   // 没有倍率——留给之后真实调用时补，或发版前 npm run rate 批量测。
   if (!probe.charged) return
   if (before.status !== "fulfilled" || !before.value) return
   const measured = await pollRate(profile, token, before.value)
-  if (measured) rememberLearned(profile.id, id, { rate: measured.rate, rateTier: measured.tier })
+  if (measured) rememberLearned(profile.id, modelId, { rate: measured.rate, rateTier: measured.tier })
 }
 
 // 给已知的思考模型要一份档位枚举（发带非法 reasoning_effort 的探针，网关回
@@ -481,7 +487,12 @@ export async function modelsFor(profile, providerModels, auth, signal, opts = {}
     const body = await res.json()
     const data = body?.data ?? body?.Data
     if (!Array.isArray(data) || data.length === 0) return fallback
-    rows = data.filter((m) => typeof m?.id === "string" && m.id).map((m) => ({ id: m.id, created: m.created }))
+    // :auto 是 API-Provider 的自动选择别名，不是模型本身：带后缀的行全部丢掉，
+    // 只保留不带后缀的原模型 id。只存在 :auto 的模型没有魔粒额度（调用回
+    // 409 PROVIDER_API_KEY_NOT_CONFIGURED），不能当新模型列出来再拿去探测。
+    rows = data
+      .filter((m) => typeof m?.id === "string" && m.id && !isAutoAlias(m.id))
+      .map((m) => ({ id: m.id, created: m.created }))
     if (!rows.length) return fallback
   } catch (err) {
     if (err?.signIn === "expired") throw err

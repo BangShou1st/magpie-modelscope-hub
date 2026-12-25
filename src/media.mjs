@@ -16,7 +16,7 @@
 // catalog.json 里的 sites.<id>.drawers 是发版时 sync 出来的预缓存，没联网
 // 或还没发现过时兜底用。
 
-import { UA, siteBase } from "./sites.mjs"
+import { UA, canonicalModelId, siteBase } from "./sites.mjs"
 import { loadCatalog } from "./catalog.mjs"
 import { DRAWER_VERSION, learnedMedia, rememberDrawers } from "./learned.mjs"
 
@@ -280,14 +280,14 @@ export function drawersFor(profileId) {
 }
 
 export function drawerOf(profileId, model) {
-  const raw = String(model || "")
+  const raw = canonicalModelId(model)
   if (!raw) return undefined
   const list = drawersFor(profileId)
   return list.find((d) => d.id === raw) ?? list.find((d) => tailOf(d.id) === raw)
 }
 
 export function resolveRawModel(profileId, model) {
-  return drawerOf(profileId, model)?.id ?? String(model || "")
+  return drawerOf(profileId, model)?.id ?? canonicalModelId(model)
 }
 
 export function resetMediaCache() {

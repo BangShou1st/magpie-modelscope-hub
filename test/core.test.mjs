@@ -4,7 +4,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { CN } from "../src/sites.mjs"
+import { CN, canonicalModelId, isAutoAlias } from "../src/sites.mjs"
 import { beijingDay, bucketize, nextBeijingReset, summarize, vendorTime } from "../src/net.mjs"
 import { usageCard } from "../src/usage.mjs"
 import { fallbackEntries, modelEntry, publicModelId } from "../src/models.mjs"
@@ -156,6 +156,21 @@ test("modelEntry 只显示模型名，公开 id 取尾段，完整上游 id 放�
     assert.ok(idKey(entry.name).includes(idKey(entry.id)), `${entry.name} 缺少 ${entry.id}`)
     assert.equal(entry.name.includes(" · "), false)
   }
+})
+
+test(":auto 是 API-Provider 别名，不算独立模型；公开 id 与显示名去掉后缀，目录仍按原 id 查", () => {
+  assert.equal(isAutoAlias("deepseek-ai/DeepSeek-V4.1-Flash-1214:auto"), true)
+  assert.equal(isAutoAlias("deepseek-ai/DeepSeek-V4.1-Flash-1214"), false)
+  assert.equal(canonicalModelId("x/y:auto"), "x/y")
+  useCatalog({ "Qwen/Qwen4-35B-A3B": { name: "Qwen4 35B A3B", status: "ok", reasoning: true } })
+  const entry = modelEntry(CN, "Qwen/Qwen4-35B-A3B:auto")
+  assert.equal(entry.id, "Qwen4-35B-A3B")
+  assert.equal(entry.name, "Qwen4 35B A3B")
+  assert.equal(entry.api.id, "Qwen/Qwen4-35B-A3B:auto")
+  assert.equal(entry.capabilities.reasoning, true)
+  assert.equal(entryOf("modelscope-cn", "Qwen/Qwen4-35B-A3B:auto").status, "ok")
+  assert.equal(listedInCatalog("modelscope-cn", "Qwen/Qwen4-35B-A3B:auto"), true)
+  assert.equal(displayName("Qwen/Qwen4-35B-A3B:auto"), "Qwen4 35B A3B")
 })
 
 test("modelEntry 是完整形态：能力、限额、发布日都在", () => {
@@ -396,6 +411,38 @@ test("learned 老数据迁移：只有真正测到过的才补永久标记，计
   assert.equal(typeof saved["new/ok"].testedAt, "number")
   assert.equal("rateTried" in saved["new/ok"], false)
   assert.equal("checked" in saved["new/ok"], false)
+})
+
+test("learned 迁移：旧 :auto 别名记录并回原模型 id，不再留别名键", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ms-learned-auto-"))
+  const file = path.join(dir, "learned.json")
+  fs.writeFileSync(file, JSON.stringify({
+    sites: {
+      "modelscope-cn": {
+        models: {
+          "x/base": { status: "ok", ctx: 262144, testedAt: 100 },
+          "x/base:auto": { status: "ok", reasoning: true, efforts: ["low", "high"], testedAt: 200, probeV: 2 },
+          "x/only:auto": { status: "ok", reasoning: true, testedAt: 300, probeV: 2 },
+        },
+      },
+    },
+  }))
+  t.after(() => {
+    _resetLearned()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  _setLearnedPath(file)
+  const models = loadLearned().sites["modelscope-cn"].models
+  assert.deepEqual(Object.keys(models).sort(), ["x/base", "x/only"])
+  // 原 id 自己的字段优先，别名记录只补缺的字段
+  assert.equal(models["x/base"].ctx, 262144)
+  assert.equal(models["x/base"].testedAt, 100)
+  assert.equal(models["x/base"].reasoning, true)
+  assert.deepEqual(models["x/base"].efforts, ["low", "high"])
+  assert.equal(models["x/base"].probeV, 2)
+  assert.equal(models["x/only"].reasoning, true)
+  const disk = JSON.parse(fs.readFileSync(file, "utf8"))
+  assert.deepEqual(Object.keys(disk.sites["modelscope-cn"].models).sort(), ["x/base", "x/only"])
 })
 
 test("needsProbe：没有 probeV 的旧结论要重测，当前版本 probeV 的不再探", (t) => {

@@ -12,6 +12,7 @@
 
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { canonicalModelId } from "./sites.mjs"
 
 const CATALOG_PATH = fileURLToPath(new URL("../catalog.json", import.meta.url))
 
@@ -38,7 +39,9 @@ function snapshotListed(cat) {
   listedBySite = new Map()
   for (const [siteId, site] of Object.entries(cat?.sites ?? {})) {
     const models = site?.models
-    if (models && typeof models === "object") listedBySite.set(siteId, new Set(Object.keys(models)))
+    if (models && typeof models === "object") {
+      listedBySite.set(siteId, new Set(Object.keys(models).map(canonicalModelId)))
+    }
   }
 }
 
@@ -56,7 +59,7 @@ export function loadCatalog() {
 
 export function listedInCatalog(providerId, id) {
   loadCatalog()
-  return listedBySite.get(providerId)?.has(String(id || "")) ?? false
+  return listedBySite.get(providerId)?.has(canonicalModelId(id)) ?? false
 }
 
 export function catalogUpdated() {
@@ -68,7 +71,7 @@ export function siteModels(providerId) {
 }
 
 export function entryOf(providerId, id) {
-  return siteModels(providerId)[String(id || "")]
+  return siteModels(providerId)[canonicalModelId(id)]
 }
 
 // 写回内存 catalog（测试与同进程即时可见用）。永久事实都落在 learned.json，
@@ -85,7 +88,7 @@ export function remember(providerId, id, patch) {
 
 // "deepseek-ai/DeepSeek-V4.1-Flash-1017" → "DeepSeek V4.1 Flash 1017"。
 export function displayName(id) {
-  const tail = String(id || "").split("/").pop() || String(id || "")
+  const tail = canonicalModelId(id).split("/").pop() || ""
   return tail.replace(/[-_]/g, " ").replace(/\s+/g, " ").trim()
 }
 
@@ -110,10 +113,11 @@ export function statusFromValue(value) {
 export function isListedDead(providerId, id) {
   const site = loadCatalog().sites?.[providerId]
   if (!site) return false
-  const exact = Array.isArray(site.deprecated) ? site.deprecated : []
-  if (exact.includes(String(id || ""))) return true
+  const canonical = canonicalModelId(id)
+  const exact = Array.isArray(site.deprecated) ? site.deprecated.map(canonicalModelId) : []
+  if (exact.includes(canonical)) return true
   const prefixes = Array.isArray(site.deprecatedPrefixes) ? site.deprecatedPrefixes : []
-  return prefixes.some((p) => typeof p === "string" && p && String(id || "").startsWith(p))
+  return prefixes.some((p) => typeof p === "string" && p && canonical.startsWith(p))
 }
 
 // 测试用：换一份目录，别去动仓库里那份真数据。

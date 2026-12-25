@@ -18,6 +18,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { canonicalModelId } from "./sites.mjs"
 
 const OFF = "off"
 
@@ -139,9 +140,15 @@ export function loadLearned() {
         const entry = {}
         if (site.models && typeof site.models === "object") {
           const models = {}
-          for (const [id, patch] of Object.entries(site.models)) {
+          for (const [rawId, patch] of Object.entries(site.models)) {
             const normalized = normalizeStored(patch)
-            if (normalized) models[id] = normalized
+            if (!normalized) continue
+            // 旧版本曾把带 :auto 别名的模型当成独立模型记进来。别名不是模型，
+            // 把记录并回去掉后缀的原 id（原 id 自己的字段优先）。
+            const id = canonicalModelId(rawId)
+            if (!models[id]) models[id] = normalized
+            else if (id !== rawId) models[id] = { ...normalized, ...models[id] }
+            else models[id] = { ...models[id], ...normalized }
           }
           if (Object.keys(models).length) entry.models = models
         }
@@ -196,10 +203,12 @@ export function rememberLearned(providerId, id, patch) {
   }
   if (!Object.keys(body).length) return
 
+  const modelId = canonicalModelId(id)
+  if (!modelId) return
   const learned = loadLearned()
   const site = (learned.sites[providerId] ??= { models: {} })
   const models = (site.models ??= {})
-  models[id] = { ...(models[id] ?? {}), ...body }
+  models[modelId] = { ...(models[modelId] ?? {}), ...body }
 
   const file = learnedFile()
   if (!file) return
@@ -207,7 +216,7 @@ export function rememberLearned(providerId, id, patch) {
 }
 
 export function learnedOf(providerId, id) {
-  return loadLearned().sites?.[providerId]?.models?.[String(id || "")]
+  return loadLearned().sites?.[providerId]?.models?.[canonicalModelId(id)]
 }
 
 // 已发现的画图模型（learned.media）。没发现过返回 null，由调用方回落到
