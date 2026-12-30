@@ -201,16 +201,32 @@ export function usageCard(available, earned, spent, ledger, calls) {
   // 合计是一张钱包：余额是多少就写多少。之前这里塞的是「已用 / 总额」，
   // 卡片上画成「0 / 300 · 已用 0%」——明明有 300 可用，看着像一分没有。
   // 路由按余额称重（magpie 的 balance 窗口就是这么用的），归零即停用。
-  card.windows.push({
-    name: "合计",
-    balance: round(available),
-    unit: "魔粒",
-    display: `${round(available)} 可用`,
-    span: 0,
-    ...(dayExpiresAt && dayLeft > 0
-      ? { runsOutAt: dayExpiresAt, runsOut: round(Math.min(available, dayLeft)) }
-      : {}),
-  })
+  if (available <= 0) {
+    // 余额已耗尽：钱包没有百分比，而路由组页面只会按「已用百分比」汇总钱包窗口，
+    // 不补这一笔会把空钱包画成「剩余 100%」。这里明确上报已用 100%，
+    // 让路由组显示 0% 剩余，路由读到 used:100 也直接按耗尽停用。
+    card.windows.push({
+      name: "合计",
+      used: 100,
+      amount: round(spent),
+      limit: round(spent + available) || round(spent),
+      unit: "魔粒",
+      display: `${round(available)} 可用`,
+      span: 0,
+      resetsAt: nextBeijingReset(),
+    })
+  } else {
+    card.windows.push({
+      name: "合计",
+      balance: round(available),
+      unit: "魔粒",
+      display: `${round(available)} 可用`,
+      span: 0,
+      ...(dayExpiresAt && dayLeft > 0
+        ? { runsOutAt: dayExpiresAt, runsOut: round(Math.min(available, dayLeft)) }
+        : {}),
+    })
+  }
   return card
 }
 

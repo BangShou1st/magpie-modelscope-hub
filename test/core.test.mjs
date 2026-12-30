@@ -130,6 +130,21 @@ test("usageCard 余额归零且今天没发东西时，给出到下一次发放�
   assert.ok(Date.parse(card.windows[0].resetsAt) > Date.now())
 })
 
+test("usageCard 当日有发放但余额归零时，合计报已用 100% 并给下次重置", () => {
+  const ledger = { ...summarize([row({ total_amount: 250, expire_days: 1 })], DAY) }
+  const card = usageCard(0, ledger.earned, 250, ledger, 25)
+  const total = card.windows.find((w) => w.name === "合计")
+  // 空钱包没有百分比，路由组页面只会按「已用百分比」汇总——不补这一笔
+  // 会把「合计」画成「剩余 100%」。这里明确 used:100，amount/limit 是
+  // 真实花销与「花销 + 余额」的总量，resetsAt 指向下一次发放。
+  assert.equal(total.used, 100)
+  assert.equal(total.amount, 250)
+  assert.equal(total.limit, 250)
+  assert.equal(total.balance, undefined)
+  assert.equal(total.span, 0)
+  assert.ok(Date.parse(total.resetsAt) > Date.now())
+})
+
 test("displayName 把厂商 id 读成人看的名字", () => {
   assert.equal(displayName("deepseek-ai/DeepSeek-V4.1-Flash-1017"), "DeepSeek V4.1 Flash 1017")
   assert.equal(displayName("Qwen/Qwen3-Coder-30B-A3B-Instruct"), "Qwen3 Coder 30B A3B Instruct")
