@@ -14,6 +14,13 @@
 测过就不再探。源码里没有手写的模型表。画图模型（`/v1/models` 不列）同样靠免费的公开
 接口发现，结果缓存在 learned 的 `media` 里（带 `version` 发现版本号），见下文。
 
+## 📌 登录什么、怎么登录、存哪里、有哪些模型
+
+- **登录什么**：魔搭（ModelScope）国内站 `modelscope.cn` / 国际站 `modelscope.ai` 的访问令牌（形如 `ms-…`），两站令牌互不通用；国际站账号需先绑定阿里云。
+- **怎么登录**：`magpie plugin login modelscope-cn` / `magpie plugin login modelscope-ai`，粘贴站点个人中心生成的令牌；同一 provider 可放多个账号，各自独立签到与查余额。
+- **登录信息存哪里**：令牌由 magpie 保存在配置目录（`~/.config/magpie` 或 `$XDG_CONFIG_HOME/magpie`）的 `plugin-auth.json`（权限 600，格式与 OpenCode 的 `auth.json` 相同）；插件不另外保存令牌，只把探测结论写进 `learned.json`。
+- **有哪些模型**：两站 `/v1/models` 的聊天模型（`catalog.json` 补齐上下文、模态、档位、倍率；当前主要来自 deepseek-ai、Qwen、MiniMax、moonshotai、ZhipuAI、stepfun-ai、mistralai、XingChen-AGI 等），加动态发现的开源画图模型（Qwen-Image、Z-Image、FLUX.2 等）；具体 id 以 `catalog.json` 和账号实际权限为准。
+
 ## 安装
 
 ```powershell
