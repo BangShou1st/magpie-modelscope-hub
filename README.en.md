@@ -260,10 +260,12 @@ field, and the GUI usage page and the `credits` column of `magpie usage --csv` s
 
 ## Usage card
 
-- **Today's grant**: granted today / spent today, with `resetsAt`
-- **Long-term 魔粒**: wallet window (`balance`), no progress bar
-- **Total**: when the balance is positive it is a `balance` wallet window; when the balance reaches zero it reports `used:100` + `resetsAt` at the next 00:35 Beijing time; it takes part in routing and recovers automatically when check-in credits arrive
-- **Expiry hint**: only attached to the total's `runsOutAt`, never stacked repeatedly
+- **Today's grant**: granted today / spent today (`aside`); only reports today's usage and carries no `resetsAt`
+- **Long-term 魔粒**: wallet window (`balance`), no progress bar; when there is a grant today it is "total available − today's remaining", including historical long-term batches
+- **Total**: a `balance` wallet window that takes part in routing; when the balance reaches zero it reports `used:100` (no `resetsAt`; it recovers automatically when the next check-in credit arrives)
+- **Expiry hint**: only attached to the total's `runsOutAt` (taken from today's grant `expire_at`), never stacked repeatedly
+
+ModelScope does not publish a fixed daily refresh time: the daily 200 `daily_active` (and the 50 for linking Alibaba Cloud) arrive when the web login (`login/info`, i.e. check-in) succeeds, and the bill's `expire_at` is 24 hours after arrival. The plugin therefore writes no `resetsAt` and does not treat a local schedule (the old version hard-coded 00:35 Beijing time) as the vendor's refresh time.
 
 The balance and today's bill each refresh on their own clock; between two reads the plugin estimates from calls it saw itself, at flagship-tier
 2 魔粒 each, which only overestimates consumption — the worst case is asking the vendor early, never "thought there was credit, actually empty".

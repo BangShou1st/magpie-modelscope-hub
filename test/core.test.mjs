@@ -5,7 +5,7 @@ import os from "node:os"
 import path from "node:path"
 
 import { CN, canonicalModelId, isAutoAlias } from "../src/sites.mjs"
-import { beijingDay, bucketize, nextBeijingReset, summarize, vendorTime } from "../src/net.mjs"
+import { beijingDay, bucketize, summarize, vendorTime } from "../src/net.mjs"
 import { usageCard } from "../src/usage.mjs"
 import { fallbackEntries, modelEntry, publicModelId } from "../src/models.mjs"
 import { _setCatalog, displayName, entryOf, listedInCatalog, loadCatalog, rateOf, statusFromValue } from "../src/catalog.mjs"
@@ -39,13 +39,6 @@ test("beijingDay 跟着北京时间翻日", () => {
   // 2026-11-17 16:30Z 已经是北京时间 18 日 00:30
   assert.equal(beijingDay(Date.parse("2026-11-17T16:30:00Z")), "2026-11-18")
   assert.equal(beijingDay(Date.parse("2026-11-17T15:30:00Z")), "2026-11-17")
-})
-
-test("nextBeijingReset 落在下一个北京时间 00:35", () => {
-  const at = Date.parse("2026-11-17T16:30:00Z") // 北京 18 日 00:30，已过 00:35 吗？没有
-  const reset = Date.parse(nextBeijingReset(at))
-  assert.equal(new Date(reset + 8 * 3600e3).toISOString().slice(11, 16), "00:35")
-  assert.ok(reset > at)
 })
 
 test("summarize 只把当日行算进卡片，并把签到发放和普通奖励分开", () => {
@@ -96,7 +89,7 @@ test("usageCard 的合计窗口是一张钱包：余额多少就写多少", () =
   assert.equal(dayWindow.aside, true)
   assert.equal(dayWindow.limit, 250)
   assert.equal(dayWindow.used, 20)
-  // 00:35 是签到调度余量，不是厂商到期时间；今日窗口不再把它写成 resetsAt
+  // 每日魔粒是签到到账，没有厂商固定刷新时刻；今日窗口不写 resetsAt
   assert.equal(dayWindow.resetsAt, undefined)
 })
 
@@ -140,26 +133,29 @@ test("usageCard 没有当日发放时画成钱包窗口，不编造百分比", (
   assert.equal(card.windows[0].used, undefined)
 })
 
-test("usageCard 余额归零且今天没发东西时，给出到下一次发放的停用窗口", () => {
+test("usageCard 余额归零且今天没发东西时，给出停用窗口但不编造刷新时刻", () => {
   const card = usageCard(0, 0, 0, undefined, 0)
   assert.equal(card.windows[0].used, 100)
   assert.equal(card.windows[0].span, 86400)
-  assert.ok(Date.parse(card.windows[0].resetsAt) > Date.now())
+  // 下次到账取决于宿主什么时候签到成功，插件不知道，也不该硬编码 00:35
+  assert.equal(card.windows[0].resetsAt, undefined)
+  assert.equal(card.windows[0].display, "今日魔粒已用完")
 })
 
-test("usageCard 当日有发放但余额归零时，合计报已用 100% 并给下次重置", () => {
+test("usageCard 当日有发放但余额归零时，合计报已用 100% 但不编造刷新时刻", () => {
   const ledger = { ...summarize([row({ total_amount: 250, expire_days: 1 })], DAY) }
   const card = usageCard(0, ledger.earned, 250, ledger, 25)
   const total = card.windows.find((w) => w.name === "合计")
   // 空钱包没有百分比，路由组页面只会按「已用百分比」汇总——不补这一笔
   // 会把「合计」画成「剩余 100%」。这里明确 used:100，amount/limit 是
-  // 真实花销与「花销 + 余额」的总量，resetsAt 指向下一次发放。
+  // 真实花销与「花销 + 余额」的总量；不写 resetsAt，等下一次签到到账后自动恢复。
   assert.equal(total.used, 100)
   assert.equal(total.amount, 250)
   assert.equal(total.limit, 250)
   assert.equal(total.balance, undefined)
   assert.equal(total.span, 0)
-  assert.ok(Date.parse(total.resetsAt) > Date.now())
+  assert.equal(total.resetsAt, undefined)
+  assert.equal("resetsAt" in total, false)
 })
 
 test("displayName 把厂商 id 读成人看的名字", () => {

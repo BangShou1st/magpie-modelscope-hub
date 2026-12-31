@@ -94,17 +94,6 @@ export function beijingDay(now = Date.now()) {
   return new Date(now + 8 * 3600e3).toISOString().slice(0, 10)
 }
 
-// 下一次北京时间 00:35。给用量窗口的 resetsAt：magpie 用它计算账号什么时候
-// 从“用完停用”里解冻，00:35 给签到雷打不动的半小时循环留出余量。
-export function nextBeijingReset(now = Date.now()) {
-  const bj = now + 8 * 3600e3
-  const d = new Date(bj)
-  const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
-  const wall = midnight + 35 * 60e3
-  const target = wall <= bj ? wall + 86400e3 : wall
-  return new Date(target - 8 * 3600e3).toISOString()
-}
-
 // 一个读不到的账号，下一次读之前先用它垫底，保证卡片有东西可画。
 export const EMPTY_LEDGER = {
   found: false,

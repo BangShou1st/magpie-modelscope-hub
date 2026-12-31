@@ -3,11 +3,11 @@
 // 不会高估余额，方向是安全的（最坏结果是提前去问一次厂商）。
 //
 // 卡片形状：今日发放（aside，只展示）/ 长期魔粒（aside）/ 合计（参与路由）。
-// 合计的 limit 是「余额 + 今日已花」，即这笔钱真实的总额；余额归零时
-// used:100 + 下一个 resetsAt，magpie 会把账号停用到那天再恢复。
+// 合计是一张钱包：余额归零即停用，等下一次签到到账后自动恢复。厂商没有固定的
+// 每日刷新时刻，到账发生在签到成功那一刻，所以这里不写任何 resetsAt。
 
 import { PATHS } from "./sites.mjs"
-import { EMPTY_LEDGER, dailyEarnings, envelopeData, nextBeijingReset, siteGet } from "./net.mjs"
+import { EMPTY_LEDGER, dailyEarnings, envelopeData, siteGet } from "./net.mjs"
 
 const USAGE_TTL_MS = 30 * 60 * 1000 // 余额半小时读一次
 const CALL_COST = 2 // 两站都按旗舰档 2 魔粒/次估算
@@ -121,10 +121,11 @@ export async function refreshLive(profile, token, signal) {
   return live
 }
 
-// 余额用完时的窗口：used:100 + 未来的 resetsAt，magpie 的 heldUp 读到它
-// 就把账号停到下一个发放时刻，签到到账后自动恢复。
+// 余额用完且今天账单里没有发放记录时的窗口：used:100 表示停用。
+// 不写 resetsAt：每日魔粒是签到成功才到账，没有厂商公布的刷新时刻；宿主下一次
+// 签到何时重试由本机调度决定（实测随进程启动时刻错开），不能硬编码成 00:35。
 function exhaustedWindow() {
-  return [{ name: "魔粒", used: 100, span: 86400, resetsAt: nextBeijingReset(), display: "今日魔粒已用完" }]
+  return [{ name: "魔粒", used: 100, span: 86400, display: "今日魔粒已用完" }]
 }
 
 export function usageCard(available, earned, spent, ledger, calls) {
@@ -152,10 +153,10 @@ export function usageCard(available, earned, spent, ledger, calls) {
   if (hasDay) {
     const daySpent = Math.max(0, dayGranted - dayLeft)
     const usedPct = Math.min(99, Math.max(0, Math.round((100 * daySpent) / dayGranted)))
-    // 只报「今天这份配额用了多少」。真正的到期时间留给下面的合计：
-    // 一行窗口挂一行提示就够了，两个窗口各挂一遍会让整张卡变成长短句堆叠。
-    // 00:35 只是 magpie 下一次自动签到的调度余量，不是厂商的到期/刷新时间，
-    // 所以这里不能写 resetsAt（否则卡片会把 00:35 当成额度刷新时刻）。
+    // 只报「今天这份配额用了多少」。真正的到期时间（账单里的 expire_at）
+    // 留给下面的合计：一行窗口挂一行提示就够了，两个窗口各挂一遍会让整张卡
+    // 变成长短句堆叠。也不写 resetsAt：签到到账时刻由本机调度决定，不是厂商
+    // 的固定刷新时间。
     card.windows.push({
       name: "今日发放",
       // 只按「今天这份配额花了多少」算，不看余额：余额归零由合计的
@@ -210,6 +211,7 @@ export function usageCard(available, earned, spent, ledger, calls) {
     // 余额已耗尽：钱包没有百分比，而路由组页面只会按「已用百分比」汇总钱包窗口，
     // 不补这一笔会把空钱包画成「剩余 100%」。这里明确上报已用 100%，
     // 让路由组显示 0% 剩余，路由读到 used:100 也直接按耗尽停用。
+    // 不写 resetsAt：每日魔粒是签到成功才到账，没有厂商公布的固定刷新时刻。
     card.windows.push({
       name: "合计",
       used: 100,
@@ -218,7 +220,6 @@ export function usageCard(available, earned, spent, ledger, calls) {
       unit: "魔粒",
       display: `${round(available)} 可用`,
       span: 0,
-      resetsAt: nextBeijingReset(),
     })
   } else {
     card.windows.push({
