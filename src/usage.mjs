@@ -152,8 +152,10 @@ export function usageCard(available, earned, spent, ledger, calls) {
   if (hasDay) {
     const daySpent = Math.max(0, dayGranted - dayLeft)
     const usedPct = Math.min(99, Math.max(0, Math.round((100 * daySpent) / dayGranted)))
-    // 只报「今天这份配额用了多少」。重置时间和过期时间都留给下面的合计：
+    // 只报「今天这份配额用了多少」。真正的到期时间留给下面的合计：
     // 一行窗口挂一行提示就够了，两个窗口各挂一遍会让整张卡变成长短句堆叠。
+    // 00:35 只是 magpie 下一次自动签到的调度余量，不是厂商的到期/刷新时间，
+    // 所以这里不能写 resetsAt（否则卡片会把 00:35 当成额度刷新时刻）。
     card.windows.push({
       name: "今日发放",
       // 只按「今天这份配额花了多少」算，不看余额：余额归零由合计的
@@ -168,18 +170,21 @@ export function usageCard(available, earned, spent, ledger, calls) {
         calls ? ` · ${calls} 次` : ""
       }${tierText}`,
       span: 86400,
-      resetsAt: nextBeijingReset(),
       aside: true,
     })
   }
-  if (longGranted > 0) {
+  // 长期池的余额：有当日发放时，系统先消耗 24 小时内到期的当日额度，
+  // 因此 available - dayLeft 就是历史+今日长期批次仍未用完的部分。
+  // 旧实现只报今日到账的 longGranted，历史长期余额会从分来源行里消失。
+  const longBalance = hasDay ? Math.max(0, available - dayLeft) : longGranted
+  if (longBalance > 0) {
     // 长期魔粒是钱包，不是配额：写成 balance 才算得对（magpie 会画成
     // 「100 结余」而不是「0 / 100 · 已用 0%」那种没有意义的进度条）。
     card.windows.push({
       name: "长期魔粒",
-      balance: round(longGranted),
+      balance: round(longBalance),
       unit: "魔粒",
-      display: `${round(longGranted)} 结余`,
+      display: `${round(longBalance)} 结余`,
       span: 0,
       ...(hasDay ? { aside: true } : {}),
     })

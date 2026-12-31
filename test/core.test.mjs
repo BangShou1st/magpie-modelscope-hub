@@ -96,6 +96,23 @@ test("usageCard 的合计窗口是一张钱包：余额多少就写多少", () =
   assert.equal(dayWindow.aside, true)
   assert.equal(dayWindow.limit, 250)
   assert.equal(dayWindow.used, 20)
+  // 00:35 是签到调度余量，不是厂商到期时间；今日窗口不再把它写成 resetsAt
+  assert.equal(dayWindow.resetsAt, undefined)
+})
+
+test("长期魔粒按剩余余额展示历史长期批次，今日窗口不冒充刷新时间", () => {
+  const ledger = summarize([row({ total_amount: 250, expire_days: 1, expire_at: "2027-01-02 00:00:46" })], DAY)
+  // 今日发 250、已花 50 → 今日剩 200；总可用 230，其中 30 是历史长期余额
+  const card = usageCard(230, ledger.earned, 50, ledger, 25)
+  const long = card.windows.find((w) => w.name === "长期魔粒")
+  assert.ok(long)
+  assert.equal(long.balance, 30)
+  assert.equal(long.aside, true)
+  const dayWindow = card.windows.find((w) => w.name === "今日发放")
+  assert.equal(dayWindow.resetsAt, undefined)
+  const total = card.windows.find((w) => w.name === "合计")
+  assert.equal(total.balance, 230)
+  assert.equal(total.runsOutAt, "2027-01-01T16:00:46.000Z")
 })
 
 test("今日发放窗口把已花和档位单价说清楚", () => {
