@@ -3,11 +3,11 @@
 // 不会高估余额，方向是安全的（最坏结果是提前去问一次厂商）。
 //
 // 卡片形状：今日发放（aside，只展示）/ 长期魔粒（aside）/ 合计（参与路由）。
-// 合计的 limit 是「余额 + 今日已花」，即这笔钱真实的总额；余额归零时
-// used:100 + 下一个 resetsAt，magpie 会把账号停用到那天再恢复。
+// 合计是一张钱包：余额归零即停用，等下一次签到到账后自动恢复。厂商没有固定的
+// 每日刷新时刻，到账发生在签到成功那一刻，所以这里不写任何 resetsAt。
 
 import { PATHS } from "./sites.mjs"
-import { EMPTY_LEDGER, dailyEarnings, envelopeData, nextBeijingReset, siteGet } from "./net.mjs"
+import { EMPTY_LEDGER, dailyEarnings, envelopeData, siteGet } from "./net.mjs"
 
 const USAGE_TTL_MS = 30 * 60 * 1000 // 余额半小时读一次
 const CALL_COST = 2 // 两站都按旗舰档 2 魔粒/次估算
@@ -121,10 +121,11 @@ export async function refreshLive(profile, token, signal) {
   return live
 }
 
-// 余额用完时的窗口：used:100 + 未来的 resetsAt，magpie 的 heldUp 读到它
-// 就把账号停到下一个发放时刻，签到到账后自动恢复。
+// 余额用完且今天账单里没有发放记录时的窗口：used:100 表示停用。
+// 不写 resetsAt：每日魔粒是签到成功才到账，没有厂商公布的刷新时刻；宿主下一次
+// 签到何时重试由本机调度决定（实测随进程启动时刻错开），不能硬编码成 00:35。
 function exhaustedWindow() {
-  return [{ name: "魔粒", used: 100, span: 86400, resetsAt: nextBeijingReset(), display: "今日魔粒已用完" }]
+  return [{ name: "魔粒", used: 100, span: 86400, display: "今日魔粒已用完" }]
 }
 
 export function usageCard(available, earned, spent, ledger, calls) {
@@ -152,8 +153,10 @@ export function usageCard(available, earned, spent, ledger, calls) {
   if (hasDay) {
     const daySpent = Math.max(0, dayGranted - dayLeft)
     const usedPct = Math.min(99, Math.max(0, Math.round((100 * daySpent) / dayGranted)))
-    // 只报「今天这份配额用了多少」。重置时间和过期时间都留给下面的合计：
-    // 一行窗口挂一行提示就够了，两个窗口各挂一遍会让整张卡变成长短句堆叠。
+    // 只报「今天这份配额用了多少」。真正的到期时间（账单里的 expire_at）
+    // 留给下面的合计：一行窗口挂一行提示就够了，两个窗口各挂一遍会让整张卡
+    // 变成长短句堆叠。也不写 resetsAt：签到到账时刻由本机调度决定，不是厂商
+    // 的固定刷新时间。
     card.windows.push({
       name: "今日发放",
       // 只按「今天这份配额花了多少」算，不看余额：余额归零由合计的
@@ -168,18 +171,21 @@ export function usageCard(available, earned, spent, ledger, calls) {
         calls ? ` · ${calls} 次` : ""
       }${tierText}`,
       span: 86400,
-      resetsAt: nextBeijingReset(),
       aside: true,
     })
   }
-  if (longGranted > 0) {
+  // 长期池的余额：有当日发放时，系统先消耗 24 小时内到期的当日额度，
+  // 因此 available - dayLeft 就是历史+今日长期批次仍未用完的部分。
+  // 旧实现只报今日到账的 longGranted，历史长期余额会从分来源行里消失。
+  const longBalance = hasDay ? Math.max(0, available - dayLeft) : longGranted
+  if (longBalance > 0) {
     // 长期魔粒是钱包，不是配额：写成 balance 才算得对（magpie 会画成
     // 「100 结余」而不是「0 / 100 · 已用 0%」那种没有意义的进度条）。
     card.windows.push({
       name: "长期魔粒",
-      balance: round(longGranted),
+      balance: round(longBalance),
       unit: "魔粒",
-      display: `${round(longGranted)} 结余`,
+      display: `${round(longBalance)} 结余`,
       span: 0,
       ...(hasDay ? { aside: true } : {}),
     })
@@ -201,16 +207,32 @@ export function usageCard(available, earned, spent, ledger, calls) {
   // 合计是一张钱包：余额是多少就写多少。之前这里塞的是「已用 / 总额」，
   // 卡片上画成「0 / 300 · 已用 0%」——明明有 300 可用，看着像一分没有。
   // 路由按余额称重（magpie 的 balance 窗口就是这么用的），归零即停用。
-  card.windows.push({
-    name: "合计",
-    balance: round(available),
-    unit: "魔粒",
-    display: `${round(available)} 可用`,
-    span: 0,
-    ...(dayExpiresAt && dayLeft > 0
-      ? { runsOutAt: dayExpiresAt, runsOut: round(Math.min(available, dayLeft)) }
-      : {}),
-  })
+  if (available <= 0) {
+    // 余额已耗尽：钱包没有百分比，而路由组页面只会按「已用百分比」汇总钱包窗口，
+    // 不补这一笔会把空钱包画成「剩余 100%」。这里明确上报已用 100%，
+    // 让路由组显示 0% 剩余，路由读到 used:100 也直接按耗尽停用。
+    // 不写 resetsAt：每日魔粒是签到成功才到账，没有厂商公布的固定刷新时刻。
+    card.windows.push({
+      name: "合计",
+      used: 100,
+      amount: round(spent),
+      limit: round(spent + available) || round(spent),
+      unit: "魔粒",
+      display: `${round(available)} 可用`,
+      span: 0,
+    })
+  } else {
+    card.windows.push({
+      name: "合计",
+      balance: round(available),
+      unit: "魔粒",
+      display: `${round(available)} 可用`,
+      span: 0,
+      ...(dayExpiresAt && dayLeft > 0
+        ? { runsOutAt: dayExpiresAt, runsOut: round(Math.min(available, dayLeft)) }
+        : {}),
+    })
+  }
   return card
 }
 
